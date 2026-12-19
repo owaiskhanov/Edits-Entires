@@ -251,7 +251,7 @@ function CadenceShell() {
 
   // One-time admin cleanup for the two requested Dec 01, 2026 test entries on /cc
   useEffect(() => {
-    const SENTINEL = 'stalite_cc_removed_dec01_test_entries_v1';
+    const SENTINEL = 'stalite_cc_removed_dec01_test_entries_v2';
     if (!authReady || !isCloud || !isAdmin || !authUser || loadingBrands || brands.length === 0) {
       return;
     }

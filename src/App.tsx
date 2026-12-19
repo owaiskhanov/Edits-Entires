@@ -82,6 +82,7 @@ function LedgerApp() {
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [batches, setBatches] = useState<PayrollBatch[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
+  const [hasLoadedSubmissions, setHasLoadedSubmissions] = useState(false);
   const [dataError, setDataError] = useState('');
 
   // Filters & sorting
@@ -121,6 +122,7 @@ function LedgerApp() {
         setSubmissions([]);
         setAllUsers([]);
         setBatches([]);
+        setHasLoadedSubmissions(false);
         setPreviewAsEditor(false);
         setAuthReady(true);
         return;
@@ -167,6 +169,7 @@ function LedgerApp() {
         (rows) => {
           setSubmissions(rows);
           setDataLoading(false);
+          setHasLoadedSubmissions(true);
         },
         (err) => {
           setDataLoading(false);
@@ -196,9 +199,10 @@ function LedgerApp() {
   }, [authReady, uid, emailVerified, profile, isActualAdmin]);
 
   // One-time admin cleanup for the two requested test entries synced on Dec 01, 2026
+  // Wait strictly for hasLoadedSubmissions so the sentinel never fires on an empty initial state
   useEffect(() => {
-    const SENTINEL = 'stalite_removed_dec01_test_entries_v1';
-    if (!authReady || !isActualAdmin || !uid || !emailVerified || dataLoading) return;
+    const SENTINEL = 'stalite_removed_dec01_test_entries_v2';
+    if (!authReady || !isActualAdmin || !uid || !emailVerified || !hasLoadedSubmissions) return;
     if (cleanupStartedRef.current) return;
     try {
       if (localStorage.getItem(SENTINEL) === '1') return;
@@ -245,7 +249,7 @@ function LedgerApp() {
           err instanceof Error ? err.message : 'Could not remove the test entries.'
         );
       });
-  }, [authReady, isActualAdmin, uid, emailVerified, dataLoading, submissions]);
+  }, [authReady, isActualAdmin, uid, emailVerified, hasLoadedSubmissions, submissions]);
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
@@ -293,12 +297,30 @@ function LedgerApp() {
     return sortSubmissions(filtered, sortKey, sortDirection);
   }, [scopedSubmissions, search, monthKey, statusFilter, brandFilter, isAdminView, editorFilter, sortKey, sortDirection]);
 
-  const periodTotals = useMemo(() => {
+  const periodSummary = useMemo(() => {
     const monthScoped =
       monthKey === 'ALL'
         ? scopedSubmissions
         : scopedSubmissions.filter((r) => r.monthKey === monthKey);
-    return computeSheetTotals(monthScoped);
+    const brands = new Set<string>();
+    const editors = new Set<string>();
+    const months = new Set<string>();
+    let withLink = 0;
+    for (const r of monthScoped) {
+      const brand = r.clientOrBrand.trim().toLowerCase();
+      if (brand) brands.add(brand);
+      const editorKey = r.editorUid || r.editorName.trim().toLowerCase();
+      if (editorKey) editors.add(editorKey);
+      if (r.monthKey) months.add(r.monthKey);
+      if (r.videoUrl.trim()) withLink += 1;
+    }
+    return {
+      totalVideos: monthScoped.length,
+      activeBrands: brands.size,
+      activeEditors: editors.size,
+      activeMonths: months.size,
+      withLink,
+    };
   }, [monthKey, scopedSubmissions]);
 
   const payrollRows = useMemo(
@@ -609,7 +631,7 @@ function LedgerApp() {
                       : 'border-transparent text-[#5C728F] hover:text-[#0F1E33]'
                   }`}
                 >
-                  Payroll
+                  Editor Counts
                 </button>
                 <button
                   type="button"
@@ -654,7 +676,7 @@ function LedgerApp() {
           {isAdminView ? (
             <button
               type="button"
-              onClick={() => void handleExportSummaryCsv()}
+              onClick={() => void handleExportLineItemsCsv()}
               className="px-3.5 md:px-4 py-2 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Export CSV
@@ -674,10 +696,10 @@ function LedgerApp() {
             <h1 className="font-display text-2xl font-semibold tracking-tight text-[#0F1E33]">
               {isAdminView
                 ? adminTab === 'videos'
-                  ? 'All Video Submissions'
+                  ? 'All Videos'
                   : adminTab === 'payroll'
-                  ? 'Editor Counts & Payroll'
-                  : 'Payroll Export History'
+                  ? 'Editor Counts'
+                  : 'Export History'
                 : editorTab === 'videos'
                 ? 'My Video Log'
                 : 'Monthly Edit Counts'}
@@ -692,7 +714,7 @@ function LedgerApp() {
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums">
-                    {formatCurrency(profile.payRatePerVideo, profile.currency)} / approved
+                    {formatCurrency(profile.payRatePerVideo, profile.currency)} / video
                   </span>
                 </>
               )}
@@ -735,27 +757,29 @@ function LedgerApp() {
         {/* Minimal Period Count Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 border-b border-[#DCE6F4] bg-white border-x mb-6">
           <div className="px-5 py-4 border-r border-b sm:border-b-0 border-[#DCE6F4]">
-            <div className="text-xs text-[#5C728F]">Submitted</div>
+            <div className="text-xs text-[#5C728F]">Total Videos</div>
             <div className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#0F1E33]">
-              {periodTotals.rowCount}
+              {periodSummary.totalVideos}
             </div>
           </div>
           <div className="px-5 py-4 sm:border-r border-b sm:border-b-0 border-[#DCE6F4]">
-            <div className="text-xs text-[#5C728F]">Pending Review</div>
-            <div className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#A16207]">
-              {periodTotals.pendingCount}
+            <div className="text-xs text-[#5C728F]">Active Brands</div>
+            <div className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#0F1E33]">
+              {periodSummary.activeBrands}
             </div>
           </div>
           <div className="px-5 py-4 border-r border-[#DCE6F4]">
-            <div className="text-xs text-[#5C728F]">Approved (Counted)</div>
-            <div className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#15803D]">
-              {periodTotals.approvedCount}
+            <div className="text-xs text-[#5C728F]">
+              {isAdminView ? 'Active Editors' : 'Active Months'}
+            </div>
+            <div className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#2563EB]">
+              {isAdminView ? periodSummary.activeEditors : periodSummary.activeMonths}
             </div>
           </div>
           <div className="px-5 py-4">
-            <div className="text-xs text-[#5C728F]">Unpaid Approved</div>
-            <div className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#2563EB]">
-              {periodTotals.unpaidApprovedCount}
+            <div className="text-xs text-[#5C728F]">With Link</div>
+            <div className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#3E536E]">
+              {periodSummary.withLink}
             </div>
           </div>
         </div>
@@ -847,23 +871,6 @@ function LedgerApp() {
                     {availableBrands.map((b) => (
                       <option key={b} value={b}>
                         {b}
-                      </option>
-                    ))}
-                  </select>
-
-                  <label htmlFor="status-select" className="sr-only">
-                    Filter status
-                  </label>
-                  <select
-                    id="status-select"
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as 'ALL' | SubmissionStatus)}
-                    className="px-3 py-1.5 text-xs text-[#0F1E33] bg-white border border-[#C3D4EC] focus:outline-none focus:border-[#2563EB]"
-                  >
-                    <option value="ALL">All Statuses</option>
-                    {SUBMISSION_STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
                       </option>
                     ))}
                   </select>
@@ -1017,7 +1024,7 @@ function LedgerApp() {
           setEditorTab(tab);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onExportCsv={() => void handleExportSummaryCsv()}
+        onExportCsv={() => void handleExportLineItemsCsv()}
         onNewEntry={() => {
           if (!isAdminView) return;
           setEditingSubmission(null);

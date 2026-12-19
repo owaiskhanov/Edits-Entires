@@ -53,7 +53,7 @@ export function MobileBottomDock({
                 }`}
               >
                 <Receipt className="w-[18px] h-[18px]" aria-hidden="true" />
-                <span className="whitespace-nowrap">Payroll</span>
+                <span className="whitespace-nowrap">Counts</span>
               </button>
 
               <button

@@ -441,7 +441,7 @@ export function computeEditorPayrollRows(
   };
 
   for (const user of users) {
-    if (user.role === 'editor') {
+    if (user.role === 'editor' && !isAdminEmail(user.email)) {
       ensureRow(user.uid, user.displayName);
     }
   }

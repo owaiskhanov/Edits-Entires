@@ -16,6 +16,7 @@ import {
   deleteCloudBrand,
   deleteCloudReel,
   deleteLedgerSubmissionSafe,
+  deleteRequestedTestCloudReels,
   fetchBrandEntryTotals,
   importBrandsToCloud,
   loadLocalBrands,
@@ -98,6 +99,7 @@ function CadenceShell() {
   const [syncingUnsynced, setSyncingUnsynced] = useState(false);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
+  const testCleanupStartedRef = useRef(false);
 
   const isCloud = Boolean(authUser && authUser.emailVerified);
   const isAdmin = Boolean(isCloud && isAdminEmail(authUser?.email));
@@ -246,6 +248,42 @@ function CadenceShell() {
       cancelled = true;
     };
   }, [isCloud, isAdmin, authUser, activeBrandId, brands, now]);
+
+  // One-time admin cleanup for the two requested Dec 01, 2026 test entries on /cc
+  useEffect(() => {
+    const SENTINEL = 'stalite_cc_removed_dec01_test_entries_v1';
+    if (!authReady || !isCloud || !isAdmin || !authUser || loadingBrands || brands.length === 0) {
+      return;
+    }
+    if (testCleanupStartedRef.current) return;
+    try {
+      if (localStorage.getItem(SENTINEL) === '1') return;
+    } catch {
+      // Continue if storage is blocked
+    }
+
+    testCleanupStartedRef.current = true;
+    void deleteRequestedTestCloudReels(authUser.uid, brands, true)
+      .then(({ reelsDeleted, submissionsDeleted }) => {
+        try {
+          localStorage.setItem(SENTINEL, '1');
+        } catch {
+          // Ignore storage errors
+        }
+        if (reelsDeleted > 0) {
+          setCloudMonthCounts(new Map());
+          setCloudTotalEntries((prev) => Math.max(0, prev - reelsDeleted));
+          const ledgerPart = submissionsDeleted > 0 ? ' and Stalite Ledger' : '';
+          showToast(
+            'success',
+            `Removed ${reelsDeleted} test ${reelsDeleted === 1 ? 'entry' : 'entries'} from Content Calendar${ledgerPart}.`
+          );
+        }
+      })
+      .catch(() => {
+        testCleanupStartedRef.current = false;
+      });
+  }, [authReady, isCloud, isAdmin, authUser, loadingBrands, brands, showToast]);
 
   // Close open brand card menu on outside click or Escape
   useEffect(() => {

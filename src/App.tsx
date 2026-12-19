@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -21,6 +21,7 @@ import {
   adminReviewSubmission,
   adminUpdateEditorRate,
   createSubmission,
+  deleteAllSubmissions,
   deleteSubmissionRecord,
   editorUpdateSubmission,
   ensureUserProfile,
@@ -99,6 +100,7 @@ function LedgerApp() {
   const [reviewingSubmission, setReviewingSubmission] = useState<VideoSubmission | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const cleanupStartedRef = useRef(false);
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -193,6 +195,58 @@ function LedgerApp() {
     };
   }, [authReady, uid, emailVerified, profile, isActualAdmin]);
 
+  // One-time admin cleanup for the two requested test entries synced on Dec 01, 2026
+  useEffect(() => {
+    const SENTINEL = 'stalite_removed_dec01_test_entries_v1';
+    if (!authReady || !isActualAdmin || !uid || !emailVerified || dataLoading) return;
+    if (cleanupStartedRef.current) return;
+    try {
+      if (localStorage.getItem(SENTINEL) === '1') return;
+    } catch {
+      // Proceed without localStorage gate check if blocked
+    }
+
+    const targets = submissions.filter((row) => {
+      if (row.editorNote !== 'Synced from Content Calendar') return false;
+      if (row.deliveredDate !== '2026-12-01') return false;
+      const brand = row.clientOrBrand.trim().toLowerCase();
+      const title = row.title.trim().toLowerCase();
+      return (
+        (brand === 'green leaf banquet' && title === 'green reel') ||
+        (brand === 'skin vibes' && title === 'skin care')
+      );
+    });
+
+    if (targets.length === 0) {
+      try {
+        localStorage.setItem(SENTINEL, '1');
+      } catch {
+        // Ignore storage errors
+      }
+      return;
+    }
+
+    cleanupStartedRef.current = true;
+    const targetIds = targets.map((t) => t.submissionId);
+    void deleteAllSubmissions(targetIds)
+      .then((count) => {
+        try {
+          localStorage.setItem(SENTINEL, '1');
+        } catch {
+          // Ignore storage errors
+        }
+        showNotice(
+          `Removed ${count} test ${count === 1 ? 'entry' : 'entries'} from Stalite Ledger.`
+        );
+      })
+      .catch((err) => {
+        cleanupStartedRef.current = false;
+        setDataError(
+          err instanceof Error ? err.message : 'Could not remove the test entries.'
+        );
+      });
+  }, [authReady, isActualAdmin, uid, emailVerified, dataLoading, submissions]);
+
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setAuthError('');
@@ -258,12 +312,17 @@ function LedgerApp() {
   );
 
   const editorOptions = useMemo(() => {
+    const adminUids = new Set(
+      allUsers.filter((u) => u.role === 'admin' || isAdminEmail(u.email)).map((u) => u.uid)
+    );
     const map = new Map<string, string>();
     for (const u of allUsers) {
-      if (u.role === 'editor') map.set(u.uid, u.displayName);
+      if (u.role === 'editor' && !isAdminEmail(u.email)) map.set(u.uid, u.displayName);
     }
     for (const s of submissions) {
-      if (!map.has(s.editorUid)) map.set(s.editorUid, s.editorName);
+      if (!map.has(s.editorUid) && !adminUids.has(s.editorUid)) {
+        map.set(s.editorUid, s.editorName);
+      }
     }
     return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
   }, [allUsers, submissions]);

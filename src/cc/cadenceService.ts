@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { handleFirestoreError, OperationType } from '../utils/firebaseError';
+import { isAdminEmail } from '../utils/ledger';
 import {
   buildLedgerSyncPayload,
   buildPresetBrands,
@@ -201,8 +202,11 @@ export function subscribeRegisteredEditors(
             uid: typeof data.uid === 'string' ? data.uid : d.id,
             displayName: typeof data.displayName === 'string' ? data.displayName : 'Editor',
             email: typeof data.email === 'string' ? data.email : '',
+            role: typeof data.role === 'string' ? data.role : 'editor',
           };
         })
+        .filter((u) => u.role !== 'admin' && !isAdminEmail(u.email))
+        .map(({ uid, displayName, email }) => ({ uid, displayName, email }))
         .sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }));
       onChange(list);
     },
@@ -550,6 +554,53 @@ export async function deleteAllCloudReels(
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   }
+  return { reelsDeleted, submissionsDeleted };
+}
+
+export async function deleteRequestedTestCloudReels(
+  ownerId: string,
+  brands: CadenceBrand[],
+  alsoDeleteLinkedSubmissions = false
+): Promise<{ reelsDeleted: number; submissionsDeleted: number }> {
+  let reelsDeleted = 0;
+  let submissionsDeleted = 0;
+  const targetBrandNames = new Set(['green leaf banquet', 'skin vibes']);
+  const matchingBrands = brands.filter((b) =>
+    targetBrandNames.has(b.name.trim().toLowerCase())
+  );
+
+  for (const brand of matchingBrands) {
+    const brandName = brand.name.trim().toLowerCase();
+    const expectedTitle = brandName === 'green leaf banquet' ? 'green reel' : 'skin care';
+    const path = `brands/${brand.brandId}/reels`;
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'brands', brand.brandId, 'reels'),
+          where('ownerId', '==', ownerId),
+          limit(MAX_REELS_PER_BRAND)
+        )
+      );
+      const matches = snap.docs.filter((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const date = typeof data.date === 'string' ? data.date.trim() : '';
+        const title = typeof data.title === 'string' ? data.title.trim().toLowerCase() : '';
+        return date === '2026-12-01' && title === expectedTitle;
+      });
+      if (matches.length === 0) continue;
+      if (alsoDeleteLinkedSubmissions) {
+        const linkedIds = collectUniqueSubmissionIds(matches);
+        submissionsDeleted += await batchDeleteSubmissionDocs(linkedIds);
+      }
+      const batch = writeBatch(db);
+      matches.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      reelsDeleted += matches.length;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  }
+
   return { reelsDeleted, submissionsDeleted };
 }
 

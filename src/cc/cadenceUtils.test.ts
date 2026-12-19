@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCalendarMonthGrid,
+  buildLedgerSyncPayload,
   buildPresetBrands,
   computeStageCounts,
   countBrandReelsForMonth,
@@ -15,11 +16,12 @@ import {
   isValidLogoUrl,
   mergeEditorOptions,
   shiftMonth,
+  shouldSyncEntryToLedger,
   validateBrandForm,
   validateReelForm,
   validateReelTitle,
 } from './cadenceUtils';
-import { CADENCE_THEMES, PRESET_BRANDS, type CadenceReel } from './types';
+import { CADENCE_THEMES, CONTENT_TYPES, PRESET_BRANDS, type CadenceReel } from './types';
 
 test('PRESET_BRANDS has all 15 exact brands mapped to valid themes', () => {
   assert.equal(PRESET_BRANDS.length, 15);
@@ -77,6 +79,14 @@ test('validateReelTitle rejects empty or oversized titles', () => {
 });
 
 test('validateReelForm validates contentType, title, link, editor, and date', () => {
+  assert.deepEqual([...CONTENT_TYPES], [
+    'Reel',
+    'Carousel',
+    'Story',
+    'Static Post',
+    'Short',
+    'Other',
+  ]);
   assert.equal(isValidEntryLink(''), true);
   assert.equal(isValidEntryLink('https://drive.google.com/file/d/abc'), true);
   assert.equal(isValidEntryLink('javascript:alert(1)'), false);
@@ -86,6 +96,7 @@ test('validateReelForm validates contentType, title, link, editor, and date', ()
     title: '  ',
     link: 'not-a-link',
     editorName: 'A'.repeat(85),
+    editorUid: '',
     date: '19-12-2026',
   });
   assert.equal(bad.valid, false);
@@ -95,27 +106,91 @@ test('validateReelForm validates contentType, title, link, editor, and date', ()
   assert.ok(bad.errors.date);
 
   const ok = validateReelForm({
-    contentType: 'Carousel',
+    contentType: 'Short',
     title: '  Skincare Myths  ',
     link: 'https://example.com/post',
     editorName: '  Aryan  ',
+    editorUid: 'uid_aryan_1',
     date: '2026-12-25',
   });
   assert.equal(ok.valid, true);
   assert.deepEqual(ok.sanitized, {
-    contentType: 'Carousel',
+    contentType: 'Short',
     title: 'Skincare Myths',
     link: 'https://example.com/post',
     editorName: 'Aryan',
+    editorUid: 'uid_aryan_1',
     date: '2026-12-25',
     monthKey: '2026-12',
   });
 
-  assert.deepEqual(mergeEditorOptions(['Zara', 'aryan'], ['Aryan', '  ', 'Kabir']), [
+  assert.deepEqual(mergeEditorOptions(['Zara', 'Aryan'], ['aryan', '  ', 'Kabir']), [
     'Aryan',
     'Kabir',
     'Zara',
   ]);
+});
+
+test('shouldSyncEntryToLedger and buildLedgerSyncPayload prevent duplicates and gate on admin + link + registered uid', () => {
+  assert.equal(
+    shouldSyncEntryToLedger({
+      isAdmin: false,
+      link: 'https://example.com/v',
+      editorUid: 'u1',
+    }),
+    'none'
+  );
+  assert.equal(
+    shouldSyncEntryToLedger({
+      isAdmin: true,
+      link: '',
+      editorUid: 'u1',
+    }),
+    'none'
+  );
+  assert.equal(
+    shouldSyncEntryToLedger({
+      isAdmin: true,
+      link: 'https://example.com/v',
+      editorUid: '',
+    }),
+    'none'
+  );
+  assert.equal(
+    shouldSyncEntryToLedger({
+      isAdmin: true,
+      link: 'https://example.com/v',
+      editorUid: 'u1',
+    }),
+    'create'
+  );
+  assert.equal(
+    shouldSyncEntryToLedger({
+      isAdmin: true,
+      link: 'https://example.com/v2',
+      editorUid: 'u1',
+      existingLinkedSubmissionId: 'vid_123',
+    }),
+    'update'
+  );
+
+  assert.deepEqual(
+    buildLedgerSyncPayload({
+      brandName: 'Skin Vibes',
+      contentType: 'Carousel',
+      title: 'Winter Routine',
+      link: 'https://example.com/v2',
+      date: '2026-12-22',
+    }),
+    {
+      title: 'Winter Routine',
+      clientOrBrand: 'Skin Vibes',
+      format: 'Carousel',
+      videoUrl: 'https://example.com/v2',
+      deliveredDate: '2026-12-22',
+      monthKey: '2026-12',
+    }
+  );
 });
 
 test('stage counts, filtering, grouping by date, and brand month counts work accurately', () => {
@@ -128,6 +203,8 @@ test('stage counts, filtering, grouping by date, and brand month counts work acc
       contentType: 'Reel',
       link: '',
       editorName: '',
+      editorUid: '',
+      linkedSubmissionId: '',
       date: '2026-12-19',
       monthKey: '2026-12',
       stage: 'Planned',
@@ -142,6 +219,8 @@ test('stage counts, filtering, grouping by date, and brand month counts work acc
       contentType: 'Carousel',
       link: 'https://example.com/b',
       editorName: 'Aryan',
+      editorUid: 'u_aryan',
+      linkedSubmissionId: 'vid_1',
       date: '2026-12-19',
       monthKey: '2026-12',
       stage: 'Posted',
@@ -156,6 +235,8 @@ test('stage counts, filtering, grouping by date, and brand month counts work acc
       contentType: 'Story',
       link: '',
       editorName: '',
+      editorUid: '',
+      linkedSubmissionId: '',
       date: '2026-12-20',
       monthKey: '2026-12',
       stage: 'Filmed',

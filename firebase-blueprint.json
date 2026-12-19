@@ -98,8 +98,8 @@
         },
         "format": {
           "type": "string",
-          "enum": ["Video", "", "Reel", "Short", "TikTok", "Ad Cut", "Other"],
-          "description": "Internal compatibility field; defaults to Video and is hidden from the UI."
+          "enum": ["Video", "", "Reel", "Short", "TikTok", "Ad Cut", "Other", "Carousel", "Story", "Static Post"],
+          "description": "Content format/type synced from Cadence or defaulted internally."
         },
         "videoUrl": {
           "type": "string",
@@ -356,7 +356,7 @@
         },
         "contentType": {
           "type": "string",
-          "enum": ["Reel", "Carousel", "Story", "Static Post", "YouTube Short", "Other"],
+          "enum": ["Reel", "Carousel", "Story", "Static Post", "Short", "Other"],
           "description": "Content format/type for the calendar entry."
         },
         "link": {
@@ -369,6 +369,16 @@
           "type": "string",
           "maxLength": 80,
           "description": "Assigned editor display name, or empty string when unassigned."
+        },
+        "editorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Registered editor Firebase Auth UID, or empty string for manual/unassigned."
+        },
+        "linkedSubmissionId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Linked /submissions document ID synced automatically for payroll tracking, or empty string."
         },
         "date": {
           "type": "string",
@@ -400,7 +410,7 @@
           "description": "Server last update timestamp."
         }
       },
-      "required": ["reelId", "brandId", "ownerId", "title", "contentType", "link", "editorName", "date", "monthKey", "stage", "createdAt", "updatedAt"]
+      "required": ["reelId", "brandId", "ownerId", "title", "contentType", "link", "editorName", "editorUid", "linkedSubmissionId", "date", "monthKey", "stage", "createdAt", "updatedAt"]
     }
   },
   "firestore": {

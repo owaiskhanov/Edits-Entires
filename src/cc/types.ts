@@ -62,11 +62,17 @@ export const CONTENT_TYPES = [
   'Carousel',
   'Story',
   'Static Post',
-  'YouTube Short',
+  'Short',
   'Other',
 ] as const;
 
 export type ContentType = (typeof CONTENT_TYPES)[number];
+
+export interface RegisteredEditorOption {
+  uid: string;
+  displayName: string;
+  email: string;
+}
 
 export interface CadenceReel {
   reelId: string;
@@ -76,6 +82,8 @@ export interface CadenceReel {
   contentType: ContentType;
   link: string; // '' or http(s)://...
   editorName: string; // '' or editor display name
+  editorUid: string; // '' or registered Firebase Auth UID
+  linkedSubmissionId: string; // '' or synced /submissions doc ID
   date: string; // YYYY-MM-DD
   monthKey: string; // YYYY-MM
   stage: ReelStage;
@@ -88,6 +96,7 @@ export interface CadenceReelFormInput {
   title: string;
   link: string;
   editorName: string;
+  editorUid: string;
   date: string;
   stage?: ReelStage;
 }

@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import { ArrowLeft, MoreHorizontal, Plus } from 'lucide-react';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { auth, googleProvider } from '../firebase';
+import { isAdminEmail } from '../utils/ledger';
 import { AddReelModal } from './AddReelModal';
 import { BrandCalendarView } from './BrandCalendarView';
 import { BrandLogo } from './BrandLogo';
@@ -10,18 +11,23 @@ import { BrandModal } from './BrandModal';
 import {
   createCloudBrand,
   createCloudReel,
+  createLedgerSubmissionFromCalendar,
   deleteCloudBrand,
   deleteCloudReel,
   fetchBrandMonthCounts,
   loadLocalBrands,
+  loadLocalEditors,
   loadLocalReels,
   saveLocalBrands,
+  saveLocalEditors,
   saveLocalReels,
   seedPresetBrandsCloud,
   subscribeBrandReels,
   subscribeCadenceBrands,
+  subscribeRegisteredEditors,
   updateCloudBrand,
   updateCloudReel,
+  updateLedgerSubmissionFromCalendar,
 } from './cadenceService';
 import {
   countBrandReelsForMonth,
@@ -30,16 +36,20 @@ import {
   getCadenceTheme,
   getMonthKey,
   getTodayStr,
+  mergeEditorOptions,
   shiftMonth,
+  shouldSyncEntryToLedger,
 } from './cadenceUtils';
 import { DeleteBrandModal } from './DeleteBrandModal';
 import { EditReelModal } from './EditReelModal';
 import type {
   CadenceBrand,
   CadenceReel,
+  CadenceReelFormInput,
   CadenceThemeId,
   ReelStage,
   ReelStageFilter,
+  RegisteredEditorOption,
 } from './types';
 
 function CadenceShell() {
@@ -50,11 +60,13 @@ function CadenceShell() {
   const [brands, setBrands] = useState<CadenceBrand[]>([]);
   const [localReels, setLocalReels] = useState<CadenceReel[]>([]);
   const [activeBrandReels, setActiveBrandReels] = useState<CadenceReel[]>([]);
+  const [registeredEditors, setRegisteredEditors] = useState<RegisteredEditorOption[]>([]);
+  const [manualEditors, setManualEditors] = useState<string[]>(() => loadLocalEditors());
   const [cloudMonthCounts, setCloudMonthCounts] = useState<Map<string, number>>(new Map());
   const [loadingBrands, setLoadingBrands] = useState(true);
   const [loadingReels, setLoadingReels] = useState(false);
   const [seedingCloud, setSeedingCloud] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'error' | 'success'; text: string } | null>(null);
 
   const [activeBrandId, setActiveBrandId] = useState<string | null>(null);
   const [viewYear, setViewYear] = useState(now.getFullYear());
@@ -69,18 +81,31 @@ function CadenceShell() {
     brand: CadenceBrand | null;
   }>({ open: false, mode: 'create', brand: null });
   const [brandToDelete, setBrandToDelete] = useState<CadenceBrand | null>(null);
-  const [addReelDate, setAddReelDate] = useState<string | null>(null);
+  const [addEntryModal, setAddEntryModal] = useState<{ open: boolean; defaultDate: string }>({
+    open: false,
+    defaultDate: getTodayStr(),
+  });
   const [editingReel, setEditingReel] = useState<CadenceReel | null>(null);
   const [busySaving, setBusySaving] = useState(false);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
 
   const isCloud = Boolean(authUser && authUser.emailVerified);
+  const isAdmin = Boolean(isCloud && isAdminEmail(authUser?.email));
   const currentMonthKey = getMonthKey(viewYear, viewMonth);
   const activeBrand = useMemo(
     () => brands.find((b) => b.brandId === activeBrandId) ?? null,
     [brands, activeBrandId]
   );
+
+  const showToast = useCallback((tone: 'error' | 'success', text: string) => {
+    setNotice({ tone, text });
+    if (tone === 'success') {
+      window.setTimeout(() => {
+        setNotice((prev) => (prev?.text === text ? null : prev));
+      }, 4500);
+    }
+  }, []);
 
   // Sync document title for /cc without affecting Stalite Ledger at /
   useEffect(() => {
@@ -101,6 +126,21 @@ function CadenceShell() {
     return unsub;
   }, []);
 
+  // Load registered Stalite Ledger editors for verified admins
+  useEffect(() => {
+    if (!authReady || !isAdmin) {
+      setRegisteredEditors([]);
+      return;
+    }
+    const unsub = subscribeRegisteredEditors(
+      (list) => setRegisteredEditors(list),
+      () => {
+        // Keep manual dropdown working smoothly if directory read fails
+      }
+    );
+    return unsub;
+  }, [authReady, isAdmin]);
+
   // Load brands from Firestore (cloud) or localStorage (local)
   useEffect(() => {
     if (!authReady) return;
@@ -114,7 +154,10 @@ function CadenceShell() {
         },
         (err) => {
           setLoadingBrands(false);
-          setNotice(err instanceof Error ? 'Unable to load your synced brands right now.' : 'Sync error.');
+          showToast(
+            'error',
+            err instanceof Error ? 'Unable to load your synced brands right now.' : 'Sync error.'
+          );
         }
       );
       return unsub;
@@ -123,7 +166,7 @@ function CadenceShell() {
       setLocalReels(loadLocalReels());
       setLoadingBrands(false);
     }
-  }, [authReady, isCloud, authUser]);
+  }, [authReady, isCloud, authUser, showToast]);
 
   // Load active brand reels live in cloud mode
   useEffect(() => {
@@ -149,11 +192,11 @@ function CadenceShell() {
       },
       () => {
         setLoadingReels(false);
-        setNotice('Unable to load Reels for this brand.');
+        showToast('error', 'Unable to load entries for this brand.');
       }
     );
     return unsub;
-  }, [isCloud, authUser, activeBrandId, currentMonthKey]);
+  }, [isCloud, authUser, activeBrandId, currentMonthKey, showToast]);
 
   // Refresh grid month counts in cloud mode when landing grid is shown
   useEffect(() => {
@@ -210,6 +253,14 @@ function CadenceShell() {
     return localReels.filter((r) => r.brandId === activeBrandId);
   }, [activeBrandId, isCloud, activeBrandReels, localReels]);
 
+  const handleAddManualEditor = useCallback((name: string) => {
+    setManualEditors((prev) => {
+      const next = mergeEditorOptions(prev, [name]);
+      saveLocalEditors(next);
+      return next;
+    });
+  }, []);
+
   const handleSignIn = useCallback(async () => {
     setNotice(null);
     try {
@@ -218,10 +269,10 @@ function CadenceShell() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (!msg.includes('popup-closed-by-user')) {
-        setNotice('Sign-in was interrupted. Please try again.');
+        showToast('error', 'Sign-in was interrupted. Please try again.');
       }
     }
-  }, []);
+  }, [showToast]);
 
   const handleSignOut = useCallback(async () => {
     setNotice(null);
@@ -295,12 +346,12 @@ function CadenceShell() {
         if (activeBrandId === brand.brandId) setActiveBrandId(null);
         setBrandToDelete(null);
       } catch {
-        setNotice('Could not delete brand. Please try again.');
+        showToast('error', 'Could not delete brand. Please try again.');
       } finally {
         setBusySaving(false);
       }
     },
-    [isCloud, authUser, brands, localReels, activeBrandId]
+    [isCloud, authUser, brands, localReels, activeBrandId, showToast]
   );
 
   const handleSeedCloudBrands = useCallback(async () => {
@@ -310,28 +361,56 @@ function CadenceShell() {
     try {
       await seedPresetBrandsCloud(authUser.uid);
     } catch {
-      setNotice('Could not load preset brands. Please try again.');
+      showToast('error', 'Could not load preset brands. Please try again.');
     } finally {
       setSeedingCloud(false);
     }
-  }, [authUser]);
+  }, [authUser, showToast]);
 
   const handleAddReel = useCallback(
-    async (title: string, dateStr: string) => {
+    async (values: CadenceReelFormInput) => {
       if (!activeBrand) return;
       setBusySaving(true);
       try {
         if (isCloud && authUser) {
-          await createCloudReel(authUser.uid, activeBrand.brandId, title, dateStr);
+          let linkedSubmissionId = '';
+          const syncMode = shouldSyncEntryToLedger({
+            isAdmin,
+            link: values.link,
+            editorUid: values.editorUid,
+          });
+          if (syncMode === 'create') {
+            linkedSubmissionId = await createLedgerSubmissionFromCalendar({
+              brandName: activeBrand.name,
+              editorUid: values.editorUid,
+              editorName: values.editorName,
+              contentType: values.contentType,
+              title: values.title,
+              link: values.link,
+              date: values.date,
+            });
+          }
+          await createCloudReel(authUser.uid, activeBrand.brandId, values, linkedSubmissionId);
+          if (linkedSubmissionId) {
+            showToast(
+              'success',
+              `Saved and added to ${values.editorName}'s Stalite Ledger as Pending.`
+            );
+          }
         } else {
           const stamp = Date.now();
           const newReel: CadenceReel = {
             reelId: generateCadenceId('reel'),
             brandId: activeBrand.brandId,
             ownerId: 'local',
-            title,
-            date: dateStr,
-            monthKey: dateStr.slice(0, 7),
+            title: values.title,
+            contentType: values.contentType,
+            link: values.link,
+            editorName: values.editorName,
+            editorUid: values.editorUid,
+            linkedSubmissionId: '',
+            date: values.date,
+            monthKey: values.date.slice(0, 7),
             stage: 'Planned',
             createdAtMs: stamp,
             updatedAtMs: stamp,
@@ -340,36 +419,100 @@ function CadenceShell() {
           setLocalReels(next);
           saveLocalReels(next);
         }
-        setSelectedDate(dateStr);
-        setAddReelDate(null);
+        const [y, m] = values.date.split('-').map(Number);
+        if (y && m) {
+          setViewYear(y);
+          setViewMonth(m - 1);
+        }
+        setSelectedDate(values.date);
+        setAddEntryModal((prev) => ({ ...prev, open: false }));
       } finally {
         setBusySaving(false);
       }
     },
-    [activeBrand, isCloud, authUser, localReels]
+    [activeBrand, isCloud, isAdmin, authUser, localReels, showToast]
   );
 
   const handleSaveReelEdit = useCallback(
-    async (reel: CadenceReel, updates: { title: string; stage: ReelStage }) => {
+    async (reel: CadenceReel, updates: CadenceReelFormInput & { stage: ReelStage }) => {
+      if (!activeBrand) return;
       setBusySaving(true);
       try {
         if (isCloud && authUser) {
-          await updateCloudReel(reel.brandId, reel.reelId, updates);
+          let linkedSubmissionId = reel.linkedSubmissionId;
+          const syncMode = shouldSyncEntryToLedger({
+            isAdmin,
+            link: updates.link,
+            editorUid: updates.editorUid,
+            existingLinkedSubmissionId: reel.linkedSubmissionId,
+          });
+
+          if (syncMode === 'create') {
+            linkedSubmissionId = await createLedgerSubmissionFromCalendar({
+              brandName: activeBrand.name,
+              editorUid: updates.editorUid,
+              editorName: updates.editorName,
+              contentType: updates.contentType,
+              title: updates.title,
+              link: updates.link,
+              date: updates.date,
+            });
+          } else if (syncMode === 'update' && linkedSubmissionId) {
+            await updateLedgerSubmissionFromCalendar(linkedSubmissionId, {
+              brandName: activeBrand.name,
+              contentType: updates.contentType,
+              title: updates.title,
+              link: updates.link,
+              date: updates.date,
+            });
+          }
+
+          await updateCloudReel(reel.brandId, reel.reelId, {
+            ...updates,
+            linkedSubmissionId,
+          });
+
+          if (syncMode === 'create' && linkedSubmissionId) {
+            showToast(
+              'success',
+              `Saved and added to ${updates.editorName}'s Stalite Ledger as Pending.`
+            );
+          } else if (syncMode === 'update') {
+            showToast('success', `Updated calendar entry and ${reel.editorName || 'editor'}'s Ledger.`);
+          }
         } else {
           const next = localReels.map((r) =>
             r.reelId === reel.reelId
-              ? { ...r, title: updates.title, stage: updates.stage, updatedAtMs: Date.now() }
+              ? {
+                  ...r,
+                  title: updates.title,
+                  contentType: updates.contentType,
+                  link: updates.link,
+                  editorName: updates.editorName,
+                  editorUid: updates.editorUid,
+                  date: updates.date,
+                  monthKey: updates.date.slice(0, 7),
+                  stage: updates.stage,
+                  updatedAtMs: Date.now(),
+                }
               : r
           );
           setLocalReels(next);
           saveLocalReels(next);
         }
+
+        const [y, m] = updates.date.split('-').map(Number);
+        if (y && m) {
+          setViewYear(y);
+          setViewMonth(m - 1);
+        }
+        setSelectedDate(updates.date);
         setEditingReel(null);
       } finally {
         setBusySaving(false);
       }
     },
-    [isCloud, authUser, localReels]
+    [activeBrand, isCloud, isAdmin, authUser, localReels, showToast]
   );
 
   const handleDeleteReel = useCallback(
@@ -417,10 +560,8 @@ function CadenceShell() {
     setSelectedDate(getTodayStr());
   };
 
-  const handleHeaderAddReel = () => {
-    const today = getTodayStr();
-    const defaultDate = today.startsWith(currentMonthKey) ? today : `${currentMonthKey}-01`;
-    setAddReelDate(selectedDate.startsWith(currentMonthKey) ? selectedDate : defaultDate);
+  const handleHeaderAddEntry = () => {
+    setAddEntryModal({ open: true, defaultDate: getTodayStr() });
   };
 
   return (
@@ -467,11 +608,11 @@ function CadenceShell() {
             {activeBrand && (
               <button
                 type="button"
-                onClick={handleHeaderAddReel}
+                onClick={handleHeaderAddEntry}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F2421] px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Reel</span>
+                <span>Entry</span>
               </button>
             )}
           </div>
@@ -481,10 +622,14 @@ function CadenceShell() {
       {notice && (
         <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6 lg:px-8">
           <div
-            role="alert"
-            className="flex items-center justify-between gap-4 rounded-lg border border-[#EBD3D7] bg-[#F9F1F2] px-4 py-2.5 text-[13px] text-[#7F3844]"
+            role={notice.tone === 'error' ? 'alert' : 'status'}
+            className={`flex items-center justify-between gap-4 rounded-lg border px-4 py-2.5 text-[13px] ${
+              notice.tone === 'error'
+                ? 'border-[#EBD3D7] bg-[#F9F1F2] text-[#7F3844]'
+                : 'border-[#C1DEC9] bg-[#E7F4EC] text-[#1C4D32]'
+            }`}
           >
-            <span>{notice}</span>
+            <span>{notice.text}</span>
             <button
               type="button"
               onClick={() => setNotice(null)}
@@ -513,7 +658,9 @@ function CadenceShell() {
             onEditBrand={() =>
               setBrandModalState({ open: true, mode: 'edit', brand: activeBrand })
             }
-            onAddReelForDate={(dateStr) => setAddReelDate(dateStr)}
+            onAddReelForDate={(dateStr) =>
+              setAddEntryModal({ open: true, defaultDate: dateStr })
+            }
             onEditReel={(reel) => setEditingReel(reel)}
           />
         ) : (
@@ -685,15 +832,24 @@ function CadenceShell() {
       />
 
       <AddReelModal
-        dateStr={addReelDate}
+        open={addEntryModal.open}
+        defaultDate={addEntryModal.defaultDate}
+        isAdmin={isAdmin}
+        registeredEditors={registeredEditors}
+        manualEditors={manualEditors}
         saving={busySaving}
-        onClose={() => setAddReelDate(null)}
+        onAddManualEditor={handleAddManualEditor}
+        onClose={() => setAddEntryModal((prev) => ({ ...prev, open: false }))}
         onSubmit={handleAddReel}
       />
 
       <EditReelModal
         reel={editingReel}
+        isAdmin={isAdmin}
+        registeredEditors={registeredEditors}
+        manualEditors={manualEditors}
         saving={busySaving}
+        onAddManualEditor={handleAddManualEditor}
         onClose={() => setEditingReel(null)}
         onSave={handleSaveReelEdit}
         onDelete={handleDeleteReel}

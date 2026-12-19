@@ -277,6 +277,9 @@ export function BrandCalendarView({
                 <div className="mt-2 flex flex-col gap-1.5">
                   {cellReels.map((reel) => {
                     const style = REEL_STAGE_STYLES[reel.stage];
+                    const metaParts: string[] = [];
+                    if (reel.contentType) metaParts.push(reel.contentType);
+                    if (reel.editorName) metaParts.push(reel.editorName);
                     return (
                       <button
                         key={reel.reelId}
@@ -291,11 +294,18 @@ export function BrandCalendarView({
                           borderColor: style.border,
                           color: style.text,
                         }}
-                        title={`${reel.title} (${reel.stage})`}
+                        title={`${reel.title} — ${metaParts.join(' · ')} (${reel.stage})`}
                       >
                         <StageMarker stage={reel.stage} />
-                        <span className="line-clamp-2 min-w-0 flex-1 break-words font-medium">
-                          {reel.title}
+                        <span className="min-w-0 flex-1">
+                          <span className="line-clamp-2 break-words font-medium">
+                            {reel.title}
+                          </span>
+                          {metaParts.length > 0 && (
+                            <span className="mt-0.5 block truncate text-[10px] opacity-75">
+                              {metaParts.join(' · ')}
+                            </span>
+                          )}
                         </span>
                       </button>
                     );
@@ -399,7 +409,7 @@ export function BrandCalendarView({
               className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#1F2421] px-3 py-2 text-[12px] font-medium text-white transition-colors duration-150 hover:bg-[#313834]"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Add Reel</span>
+              <span>Add Entry</span>
             </button>
           </div>
 
@@ -413,6 +423,9 @@ export function BrandCalendarView({
             <div className="flex flex-col gap-2 border-t border-[#ECEFEC] pt-3">
               {selectedDayReels.map((reel) => {
                 const style = REEL_STAGE_STYLES[reel.stage];
+                const metaParts: string[] = [];
+                if (reel.contentType) metaParts.push(reel.contentType);
+                if (reel.editorName) metaParts.push(reel.editorName);
                 return (
                   <button
                     key={reel.reelId}
@@ -425,9 +438,18 @@ export function BrandCalendarView({
                       color: style.text,
                     }}
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <StageMarker stage={reel.stage} compact />
-                      <span className="truncate text-[13px] font-medium">{reel.title}</span>
+                    <span className="flex min-w-0 items-start gap-2">
+                      <StageMarker stage={reel.stage} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-[13px] font-medium">
+                          {reel.title}
+                        </span>
+                        {metaParts.length > 0 && (
+                          <span className="block truncate text-[11px] opacity-75">
+                            {metaParts.join(' · ')}
+                          </span>
+                        )}
+                      </span>
                     </span>
                     <span className="shrink-0 text-[11px] font-medium opacity-80">
                       {reel.stage}

@@ -5,7 +5,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { LogOut, Plus } from 'lucide-react';
+import { Calendar, LogOut, Plus } from 'lucide-react';
 import { AdminReviewModal } from './components/AdminReviewModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExportHistorySheet } from './components/ExportHistorySheet';
@@ -649,6 +649,15 @@ function LedgerApp() {
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-xs">
+            {isAdminView && (
+              <a
+                href="/cc"
+                className="md:hidden inline-flex items-center gap-1.5 font-medium text-[#2563EB] hover:text-[#1D4ED8] underline underline-offset-4 whitespace-nowrap"
+              >
+                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                Content Calendar
+              </a>
+            )}
             {isActualAdmin && (
               <button
                 type="button"
@@ -954,7 +963,21 @@ function LedgerApp() {
 
       <footer className="hidden md:block border-t border-[#DCE6F4] bg-white no-print">
         <div className="max-w-[1400px] mx-auto px-6 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[#5C728F]">
-          <span>Stalite Ledger</span>
+          <div className="flex items-center gap-4">
+            <span>Stalite Ledger</span>
+            {isAdminView && (
+              <>
+                <span aria-hidden="true" className="text-[#C3D4EC]">·</span>
+                <a
+                  href="/cc"
+                  className="inline-flex items-center gap-1.5 font-medium text-[#2563EB] hover:text-[#1D4ED8] hover:underline underline-offset-4 transition-colors"
+                >
+                  <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                  Content Calendar
+                </a>
+              </>
+            )}
+          </div>
           <span>Admin: {PRIMARY_ADMIN_EMAIL}</span>
         </div>
       </footer>

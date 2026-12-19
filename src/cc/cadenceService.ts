@@ -17,23 +17,29 @@ import {
 import { db } from '../firebase';
 import { handleFirestoreError, OperationType } from '../utils/firebaseError';
 import {
+  buildLedgerSyncPayload,
   buildPresetBrands,
   generateCadenceId,
+  normalizeContentType,
   validateBrandForm,
-  validateReelTitle,
+  validateReelForm,
 } from './cadenceUtils';
 import {
   PRESET_BRANDS,
   type CadenceBrand,
   type CadenceReel,
+  type CadenceReelFormInput,
   type CadenceThemeId,
   type ReelStage,
+  type RegisteredEditorOption,
 } from './types';
 
 const LS_BRANDS_KEY = 'cadence_brands_v1';
 const LS_REELS_KEY = 'cadence_reels_v1';
+const LS_EDITORS_KEY = 'cadence_editors_v1';
 const MAX_BRANDS_LIMIT = 100;
 const MAX_REELS_PER_BRAND = 500;
+const MAX_USERS_LIMIT = 200;
 
 function toMillis(value: unknown, fallback = Date.now()): number {
   if (value instanceof Timestamp) return value.toMillis();
@@ -70,7 +76,13 @@ function mapReelDoc(
     reelId: typeof data.reelId === 'string' ? data.reelId : id,
     brandId: typeof data.brandId === 'string' ? data.brandId : brandId,
     ownerId: typeof data.ownerId === 'string' ? data.ownerId : '',
-    title: typeof data.title === 'string' ? data.title : 'Untitled Reel',
+    title: typeof data.title === 'string' ? data.title : 'Untitled Entry',
+    contentType: normalizeContentType(data.contentType),
+    link: typeof data.link === 'string' ? data.link : '',
+    editorName: typeof data.editorName === 'string' ? data.editorName : '',
+    editorUid: typeof data.editorUid === 'string' ? data.editorUid : '',
+    linkedSubmissionId:
+      typeof data.linkedSubmissionId === 'string' ? data.linkedSubmissionId : '',
     date,
     monthKey,
     stage,
@@ -96,7 +108,9 @@ export function loadLocalBrands(): CadenceBrand[] {
       return seeded;
     }
     return parsed
-      .filter((item): item is CadenceBrand => Boolean(item && typeof item === 'object' && 'brandId' in item))
+      .filter((item): item is CadenceBrand =>
+        Boolean(item && typeof item === 'object' && 'brandId' in item)
+      )
       .sort((a, b) => a.orderIndex - b.orderIndex || a.createdAtMs - b.createdAtMs);
   } catch {
     return buildPresetBrands('local');
@@ -117,9 +131,17 @@ export function loadLocalReels(): CadenceReel[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is CadenceReel => Boolean(item && typeof item === 'object' && 'reelId' in item)
-    );
+    return parsed
+      .filter((item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === 'object' && 'reelId' in item)
+      )
+      .map((item) =>
+        mapReelDoc(
+          String(item.reelId ?? ''),
+          String(item.brandId ?? ''),
+          item
+        )
+      );
   } catch {
     return [];
   }
@@ -133,7 +155,58 @@ export function saveLocalReels(reels: CadenceReel[]): void {
   }
 }
 
+export function loadLocalEditors(): string[] {
+  try {
+    const raw = localStorage.getItem(LS_EDITORS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalEditors(editors: string[]): void {
+  try {
+    localStorage.setItem(LS_EDITORS_KEY, JSON.stringify(editors));
+  } catch {
+    // Ignore storage failures
+  }
+}
+
 // --- Cloud Firestore Persistence (verified Google Sign-In) ---
+
+export function subscribeRegisteredEditors(
+  onChange: (editors: RegisteredEditorOption[]) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const path = 'users';
+  const q = query(collection(db, path), limit(MAX_USERS_LIMIT));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: RegisteredEditorOption[] = snap.docs
+        .map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          return {
+            uid: typeof data.uid === 'string' ? data.uid : d.id,
+            displayName: typeof data.displayName === 'string' ? data.displayName : 'Editor',
+            email: typeof data.email === 'string' ? data.email : '',
+          };
+        })
+        .sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }));
+      onChange(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped);
+      }
+    }
+  );
+}
 
 export function subscribeCadenceBrands(
   ownerId: string,
@@ -285,7 +358,6 @@ export async function updateCloudBrand(
 export async function deleteCloudBrand(ownerId: string, brandId: string): Promise<void> {
   const reelsPath = `brands/${brandId}/reels`;
   try {
-    // Delete nested reels first so parent ownership rule remains valid for every delete
     const snap = await getDocs(
       query(
         collection(db, 'brands', brandId, 'reels'),
@@ -327,17 +399,103 @@ export async function seedPresetBrandsCloud(ownerId: string): Promise<void> {
   }
 }
 
+export async function createLedgerSubmissionFromCalendar(params: {
+  brandName: string;
+  editorUid: string;
+  editorName: string;
+  contentType: CadenceReelFormInput['contentType'];
+  title: string;
+  link: string;
+  date: string;
+}): Promise<string> {
+  const submissionId = generateCadenceId('vid');
+  const path = `submissions/${submissionId}`;
+  const payload = buildLedgerSyncPayload({
+    brandName: params.brandName,
+    contentType: params.contentType,
+    title: params.title,
+    link: params.link,
+    date: params.date,
+  });
+
+  try {
+    await setDoc(doc(db, 'submissions', submissionId), {
+      submissionId,
+      editorUid: params.editorUid,
+      editorName: (params.editorName.trim() || 'Editor').slice(0, 80),
+      title: payload.title,
+      clientOrBrand: payload.clientOrBrand,
+      format: payload.format,
+      videoUrl: payload.videoUrl,
+      durationSec: 0,
+      deliveredDate: payload.deliveredDate,
+      monthKey: payload.monthKey,
+      status: 'Pending',
+      payrollStatus: 'Unpaid',
+      paidDate: '',
+      editorNote: 'Synced from Content Calendar',
+      adminNote: '',
+      approvedByUid: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return submissionId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLedgerSubmissionFromCalendar(
+  submissionId: string,
+  params: {
+    brandName: string;
+    contentType: CadenceReelFormInput['contentType'];
+    title: string;
+    link: string;
+    date: string;
+  }
+): Promise<void> {
+  const path = `submissions/${submissionId}`;
+  const payload = buildLedgerSyncPayload({
+    brandName: params.brandName,
+    contentType: params.contentType,
+    title: params.title,
+    link: params.link,
+    date: params.date,
+  });
+
+  try {
+    await updateDoc(doc(db, 'submissions', submissionId), {
+      title: payload.title,
+      clientOrBrand: payload.clientOrBrand,
+      format: payload.format,
+      videoUrl: payload.videoUrl,
+      deliveredDate: payload.deliveredDate,
+      monthKey: payload.monthKey,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function createCloudReel(
   ownerId: string,
   brandId: string,
-  rawTitle: string,
-  dateStr: string
+  input: CadenceReelFormInput,
+  linkedSubmissionId = ''
 ): Promise<string> {
-  const checked = validateReelTitle(rawTitle);
-  if (!checked.valid || !checked.title) {
-    throw new Error(checked.error || 'Enter a name for this Reel.');
+  const checked = validateReelForm(input);
+  if (!checked.valid || !checked.sanitized) {
+    throw new Error(
+      checked.errors.title ||
+        checked.errors.link ||
+        checked.errors.date ||
+        checked.errors.editorName ||
+        'Enter valid entry details.'
+    );
   }
-  const monthKey = dateStr.slice(0, 7);
+  const s = checked.sanitized;
   const reelId = generateCadenceId('reel');
   const path = `brands/${brandId}/reels/${reelId}`;
   try {
@@ -345,9 +503,14 @@ export async function createCloudReel(
       reelId,
       brandId,
       ownerId,
-      title: checked.title,
-      date: dateStr,
-      monthKey,
+      title: s.title,
+      contentType: s.contentType,
+      link: s.link,
+      editorName: s.editorName,
+      editorUid: s.editorUid,
+      linkedSubmissionId,
+      date: s.date,
+      monthKey: s.monthKey,
       stage: 'Planned' as ReelStage,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -361,19 +524,36 @@ export async function createCloudReel(
 export async function updateCloudReel(
   brandId: string,
   reelId: string,
-  updates: { title: string; stage: ReelStage }
+  input: CadenceReelFormInput & { stage: ReelStage; linkedSubmissionId?: string }
 ): Promise<void> {
-  const checked = validateReelTitle(updates.title);
-  if (!checked.valid || !checked.title) {
-    throw new Error(checked.error || 'Enter a name for this Reel.');
+  const checked = validateReelForm(input);
+  if (!checked.valid || !checked.sanitized) {
+    throw new Error(
+      checked.errors.title ||
+        checked.errors.link ||
+        checked.errors.date ||
+        checked.errors.editorName ||
+        'Enter valid entry details.'
+    );
   }
+  const s = checked.sanitized;
   const path = `brands/${brandId}/reels/${reelId}`;
   try {
-    await updateDoc(doc(db, 'brands', brandId, 'reels', reelId), {
-      title: checked.title,
-      stage: updates.stage,
+    const patch: Record<string, unknown> = {
+      title: s.title,
+      contentType: s.contentType,
+      link: s.link,
+      editorName: s.editorName,
+      editorUid: s.editorUid,
+      date: s.date,
+      monthKey: s.monthKey,
+      stage: input.stage,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (input.linkedSubmissionId !== undefined) {
+      patch.linkedSubmissionId = input.linkedSubmissionId;
+    }
+    await updateDoc(doc(db, 'brands', brandId, 'reels', reelId), patch);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }

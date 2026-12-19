@@ -1,34 +1,83 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Check, X } from 'lucide-react';
-import { CADENCE_LIMITS, formatReadableDate, validateReelTitle } from './cadenceUtils';
-import { REEL_STAGE_STYLES, REEL_STAGES, type CadenceReel, type ReelStage } from './types';
+import { Check, ExternalLink, Plus, X } from 'lucide-react';
+import {
+  CADENCE_LIMITS,
+  isValidEntryLink,
+  mergeEditorOptions,
+  validateReelForm,
+} from './cadenceUtils';
+import {
+  CONTENT_TYPES,
+  REEL_STAGE_STYLES,
+  REEL_STAGES,
+  type CadenceReel,
+  type CadenceReelFormInput,
+  type ContentType,
+  type ReelStage,
+  type RegisteredEditorOption,
+} from './types';
 
 interface EditReelModalProps {
   reel: CadenceReel | null;
+  isAdmin: boolean;
+  registeredEditors: RegisteredEditorOption[];
+  manualEditors: string[];
   saving?: boolean;
+  onAddManualEditor: (name: string) => void;
   onClose: () => void;
-  onSave: (reel: CadenceReel, updates: { title: string; stage: ReelStage }) => Promise<void> | void;
+  onSave: (
+    reel: CadenceReel,
+    updates: CadenceReelFormInput & { stage: ReelStage }
+  ) => Promise<void> | void;
   onDelete: (reel: CadenceReel) => Promise<void> | void;
 }
 
 export function EditReelModal({
   reel,
+  isAdmin,
+  registeredEditors,
+  manualEditors,
   saving = false,
+  onAddManualEditor,
   onClose,
   onSave,
   onDelete,
 }: EditReelModalProps) {
+  const [contentType, setContentType] = useState<ContentType>('Reel');
   const [title, setTitle] = useState('');
+  const [link, setLink] = useState('');
+  const [editorChoice, setEditorChoice] = useState('');
+  const [date, setDate] = useState('');
   const [stage, setStage] = useState<ReelStage>('Planned');
-  const [error, setError] = useState<string | null>(null);
+  const [addingEditor, setAddingEditor] = useState(false);
+  const [newEditorDraft, setNewEditorDraft] = useState('');
+  const [errors, setErrors] = useState<{
+    title?: string;
+    link?: string;
+    date?: string;
+    editorName?: string;
+    general?: string;
+  }>({});
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!reel) return;
+    setContentType(reel.contentType);
     setTitle(reel.title);
+    setLink(reel.link);
+    setDate(reel.date);
     setStage(reel.stage);
-    setError(null);
+    if (reel.editorUid) {
+      setEditorChoice(`uid:${reel.editorUid}`);
+    } else if (reel.editorName) {
+      setEditorChoice(`manual:${reel.editorName}`);
+    } else {
+      setEditorChoice('');
+    }
+    setAddingEditor(false);
+    setNewEditorDraft('');
+    setErrors({});
     setConfirmingDelete(false);
     const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
     return () => window.clearTimeout(timer);
@@ -45,19 +94,71 @@ export function EditReelModal({
 
   if (!reel) return null;
 
+  const isLinkedToLedger = Boolean(reel.linkedSubmissionId);
+  const registeredNamesLower = new Set(
+    registeredEditors.map((e) => e.displayName.trim().toLowerCase())
+  );
+  const allManual = reel.editorName && !reel.editorUid
+    ? [...manualEditors, reel.editorName]
+    : manualEditors;
+  const uniqueManualEditors = mergeEditorOptions(allManual).filter(
+    (name) => !registeredNamesLower.has(name.toLowerCase())
+  );
+
+  const selectedRegistered = editorChoice.startsWith('uid:')
+    ? registeredEditors.find((e) => e.uid === editorChoice.slice(4)) ?? null
+    : null;
+  const selectedManualName = editorChoice.startsWith('manual:')
+    ? editorChoice.slice(7)
+    : '';
+
+  const resolvedEditorName =
+    selectedRegistered?.displayName ??
+    (editorChoice.startsWith('uid:') ? reel.editorName : selectedManualName);
+  const resolvedEditorUid = editorChoice.startsWith('uid:')
+    ? editorChoice.slice(4)
+    : '';
+
+  const canOpenLink = Boolean(link.trim() && isValidEntryLink(link));
+
+  function handleConfirmNewEditor() {
+    const cleaned = newEditorDraft.trim().slice(0, CADENCE_LIMITS.editorNameMax);
+    if (!cleaned) return;
+    const matchedReg = registeredEditors.find(
+      (e) => e.displayName.trim().toLowerCase() === cleaned.toLowerCase()
+    );
+    if (matchedReg) {
+      setEditorChoice(`uid:${matchedReg.uid}`);
+    } else {
+      onAddManualEditor(cleaned);
+      setEditorChoice(`manual:${cleaned}`);
+    }
+    setNewEditorDraft('');
+    setAddingEditor(false);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const check = validateReelTitle(title);
-    if (!check.valid || !check.title) {
-      setError(check.error ?? 'Enter a name for this Reel.');
-      inputRef.current?.focus();
+    const check = validateReelForm({
+      contentType,
+      title,
+      link,
+      editorName: resolvedEditorName,
+      editorUid: resolvedEditorUid,
+      date,
+    });
+    if (!check.valid || !check.sanitized) {
+      setErrors(check.errors);
+      if (check.errors.title) inputRef.current?.focus();
       return;
     }
-    setError(null);
+    setErrors({});
     try {
-      await onSave(reel!, { title: check.title, stage });
+      await onSave(reel!, { ...check.sanitized, stage });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update Reel.');
+      setErrors({
+        general: err instanceof Error ? err.message : 'Could not update entry.',
+      });
     }
   }
 
@@ -69,7 +170,9 @@ export function EditReelModal({
     try {
       await onDelete(reel!);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete Reel.');
+      setErrors({
+        general: err instanceof Error ? err.message : 'Could not delete entry.',
+      });
       setConfirmingDelete(false);
     }
   }
@@ -82,21 +185,16 @@ export function EditReelModal({
       }}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="cadence-edit-reel-title"
+      aria-labelledby="cadence-edit-entry-title"
     >
-      <div className="w-full max-w-[440px] rounded-xl border border-[#E2E6E2] bg-white p-6">
+      <div className="max-h-[92vh] w-full max-w-[460px] overflow-y-auto rounded-xl border border-[#E2E6E2] bg-white p-6">
         <div className="flex items-start justify-between gap-4 pb-4">
-          <div>
-            <p className="text-[12px] font-medium text-[#646E67] tabular-nums">
-              {formatReadableDate(reel.date)}
-            </p>
-            <h2
-              id="cadence-edit-reel-title"
-              className="mt-0.5 font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[18px] font-semibold tracking-[-0.015em] text-[#1F2421]"
-            >
-              Edit Reel
-            </h2>
-          </div>
+          <h2
+            id="cadence-edit-entry-title"
+            className="font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[18px] font-semibold tracking-[-0.015em] text-[#1F2421]"
+          >
+            Edit Entry
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -108,30 +206,206 @@ export function EditReelModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="cadence-edit-type"
+                className="mb-1.5 block text-[13px] font-medium text-[#1F2421]"
+              >
+                Content Type
+              </label>
+              <select
+                id="cadence-edit-type"
+                value={contentType}
+                onChange={(e) => setContentType(e.target.value as ContentType)}
+                className="min-h-[42px] w-full rounded-lg border border-[#D4DAD5] bg-white px-3 py-2 text-[14px] text-[#1F2421] focus:border-[#4A7859] focus:outline-none"
+              >
+                {CONTENT_TYPES.map((typeOption) => (
+                  <option key={typeOption} value={typeOption}>
+                    {typeOption}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="cadence-edit-date"
+                className="mb-1.5 block text-[13px] font-medium text-[#1F2421]"
+              >
+                Date
+              </label>
+              <input
+                id="cadence-edit-date"
+                type="date"
+                value={date}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  if (errors.date) setErrors((prev) => ({ ...prev, date: undefined }));
+                }}
+                className="min-h-[42px] w-full rounded-lg border border-[#D4DAD5] bg-white px-3 py-2 text-[14px] text-[#1F2421] tabular-nums focus:border-[#4A7859] focus:outline-none"
+              />
+              {errors.date && (
+                <p className="mt-1 text-[12px] text-[#A35864]" role="alert">
+                  {errors.date}
+                </p>
+              )}
+            </div>
+          </div>
+
           <div>
             <label
-              htmlFor="cadence-edit-reel-name"
+              htmlFor="cadence-edit-title"
               className="mb-1.5 block text-[13px] font-medium text-[#1F2421]"
             >
-              Name of Reel
+              Title
             </label>
             <input
               ref={inputRef}
-              id="cadence-edit-reel-name"
+              id="cadence-edit-title"
               type="text"
               value={title}
               maxLength={CADENCE_LIMITS.reelTitleMax}
               onChange={(e) => {
                 setTitle(e.target.value);
-                if (error) setError(null);
+                if (errors.title) setErrors((prev) => ({ ...prev, title: undefined }));
               }}
-              className="w-full rounded-lg border border-[#D4DAD5] bg-white px-3.5 py-2.5 text-[14px] text-[#1F2421] focus:border-[#4A7859] focus:outline-none"
+              className="min-h-[42px] w-full rounded-lg border border-[#D4DAD5] bg-white px-3.5 py-2 text-[14px] text-[#1F2421] focus:border-[#4A7859] focus:outline-none"
             />
-            {error && (
-              <p className="mt-1.5 text-[12px] text-[#A35864]" role="alert">
-                {error}
+            {errors.title && (
+              <p className="mt-1 text-[12px] text-[#A35864]" role="alert">
+                {errors.title}
               </p>
+            )}
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="cadence-edit-link"
+                className="block text-[13px] font-medium text-[#1F2421]"
+              >
+                Link <span className="font-normal text-[#737C76]">(optional)</span>
+              </label>
+              {canOpenLink && (
+                <a
+                  href={link.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4A7859] hover:text-[#355A41]"
+                >
+                  <span>Open</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+            <input
+              id="cadence-edit-link"
+              type="url"
+              value={link}
+              maxLength={CADENCE_LIMITS.reelLinkMax}
+              onChange={(e) => {
+                setLink(e.target.value);
+                if (errors.link) setErrors((prev) => ({ ...prev, link: undefined }));
+              }}
+              placeholder="https://drive.google.com/..."
+              className="min-h-[42px] w-full rounded-lg border border-[#D4DAD5] bg-white px-3.5 py-2 text-[14px] text-[#1F2421] placeholder:text-[#8E9690] focus:border-[#4A7859] focus:outline-none"
+            />
+            {errors.link && (
+              <p className="mt-1 text-[12px] text-[#A35864]" role="alert">
+                {errors.link}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="cadence-edit-editor"
+                className="block text-[13px] font-medium text-[#1F2421]"
+              >
+                Editor
+              </label>
+              {!isLinkedToLedger && (
+                <button
+                  type="button"
+                  onClick={() => setAddingEditor((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4A7859] hover:text-[#355A41]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{addingEditor ? 'Cancel' : 'Add editor'}</span>
+                </button>
+              )}
+            </div>
+
+            {isLinkedToLedger ? (
+              <div className="rounded-lg border border-[#D5E3D8] bg-[#F1F6F2] px-3.5 py-2.5 text-[13px] text-[#1F2421]">
+                <span className="font-medium">{reel.editorName || 'Editor'}</span>
+                <span className="mx-1.5 text-[#7A847D]" aria-hidden="true">·</span>
+                <span className="text-[#2E7D52]">Synced to Ledger</span>
+              </div>
+            ) : (
+              <>
+                <select
+                  id="cadence-edit-editor"
+                  value={editorChoice}
+                  onChange={(e) => setEditorChoice(e.target.value)}
+                  className="min-h-[42px] w-full rounded-lg border border-[#D4DAD5] bg-white px-3 py-2 text-[14px] text-[#1F2421] focus:border-[#4A7859] focus:outline-none"
+                >
+                  <option value="">Unassigned</option>
+                  {registeredEditors.length > 0 && (
+                    <optgroup label="Registered editors">
+                      {registeredEditors.map((editor) => (
+                        <option key={editor.uid} value={`uid:${editor.uid}`}>
+                          {editor.displayName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {uniqueManualEditors.length > 0 && (
+                    <optgroup label="Added manually">
+                      {uniqueManualEditors.map((name) => (
+                        <option key={name} value={`manual:${name}`}>
+                          {name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+
+                {addingEditor && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={newEditorDraft}
+                      maxLength={CADENCE_LIMITS.editorNameMax}
+                      onChange={(e) => setNewEditorDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleConfirmNewEditor();
+                        }
+                      }}
+                      placeholder="Type editor name"
+                      className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-[#D4DAD5] bg-white px-3 py-1.5 text-[13px] text-[#1F2421] placeholder:text-[#8E9690] focus:border-[#4A7859] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleConfirmNewEditor}
+                      className="min-h-[38px] shrink-0 rounded-lg border border-[#D4DAD5] bg-[#F4F6F4] px-3 py-1.5 text-[13px] font-medium text-[#1F2421] hover:bg-[#E9EDE9]"
+                    >
+                      Add
+                    </button>
+                  </div>
+                )}
+
+                {isAdmin && selectedRegistered && canOpenLink && (
+                  <p className="mt-1.5 text-[12px] text-[#2E7D52]">
+                    Will automatically sync to {selectedRegistered.displayName}&apos;s Ledger as Pending.
+                  </p>
+                )}
+              </>
             )}
           </div>
 
@@ -149,7 +423,7 @@ export function EditReelModal({
                     type="button"
                     onClick={() => setStage(option)}
                     aria-pressed={selected}
-                    className="flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1F2421]/30"
+                    className="flex min-h-[40px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1F2421]/30"
                     style={{
                       backgroundColor: selected ? style.bg : '#FFFFFF',
                       borderColor: selected ? style.indicator : '#E2E6E2',
@@ -175,12 +449,21 @@ export function EditReelModal({
             </div>
           </div>
 
+          {errors.general && (
+            <p
+              className="rounded-lg border border-[#EBD3D7] bg-[#F9F1F2] px-3 py-2 text-[13px] text-[#7F3844]"
+              role="alert"
+            >
+              {errors.general}
+            </p>
+          )}
+
           <div className="flex items-center justify-between gap-3 border-t border-[#ECEFEC] pt-4">
             <button
               type="button"
               onClick={handleDeleteClick}
               disabled={saving}
-              className={`rounded-lg px-3 py-2 text-[13px] font-medium transition-colors duration-150 disabled:opacity-50 ${
+              className={`min-h-[40px] rounded-lg px-3 py-2 text-[13px] font-medium transition-colors duration-150 disabled:opacity-50 ${
                 confirmingDelete
                   ? 'bg-[#A35864] text-white hover:bg-[#8E4A55]'
                   : 'text-[#A35864] hover:bg-[#F9F1F2]'
@@ -194,14 +477,14 @@ export function EditReelModal({
                 type="button"
                 onClick={onClose}
                 disabled={saving}
-                className="rounded-lg border border-[#E2E6E2] bg-white px-4 py-2 text-[13px] font-medium text-[#4A534D] transition-colors duration-150 hover:bg-[#F4F6F4] disabled:opacity-50"
+                className="min-h-[40px] rounded-lg border border-[#E2E6E2] bg-white px-4 py-2 text-[13px] font-medium text-[#4A534D] transition-colors duration-150 hover:bg-[#F4F6F4] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60"
+                className="min-h-[40px] rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60"
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>

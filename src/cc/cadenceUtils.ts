@@ -234,6 +234,7 @@ export function validateReelForm(input: CadenceReelFormInput): {
     title: string;
     link: string;
     editorName: string;
+    editorUid: string;
     date: string;
     monthKey: string;
   };
@@ -253,6 +254,8 @@ export function validateReelForm(input: CadenceReelFormInput): {
     errors.editorName = `Keep editor name under ${CADENCE_LIMITS.editorNameMax} characters.`;
   }
 
+  const editorUid = input.editorUid.trim();
+
   const date = input.date.trim();
   if (!DATE_REGEX.test(date)) {
     errors.date = 'Choose a valid date.';
@@ -270,9 +273,59 @@ export function validateReelForm(input: CadenceReelFormInput): {
       title: titleCheck.title!,
       link,
       editorName,
+      editorUid,
       date,
       monthKey: date.slice(0, 7),
     },
+  };
+}
+
+export function shouldSyncEntryToLedger(params: {
+  isAdmin: boolean;
+  link: string;
+  editorUid: string;
+  existingLinkedSubmissionId?: string;
+}): 'create' | 'update' | 'none' {
+  if (!params.isAdmin) return 'none';
+  const hasExisting = Boolean(params.existingLinkedSubmissionId?.trim());
+  const validLink = Boolean(params.link.trim() && isValidEntryLink(params.link));
+  const hasRegisteredEditor = Boolean(params.editorUid.trim());
+
+  if (hasExisting) {
+    return 'update';
+  }
+  if (validLink && hasRegisteredEditor) {
+    return 'create';
+  }
+  return 'none';
+}
+
+export function buildLedgerSyncPayload(params: {
+  brandName: string;
+  contentType: ContentType;
+  title: string;
+  link: string;
+  date: string;
+}): {
+  title: string;
+  clientOrBrand: string;
+  format: ContentType;
+  videoUrl: string;
+  deliveredDate: string;
+  monthKey: string;
+} {
+  const safeBrand = params.brandName.trim().slice(0, 80) || 'Brand';
+  const safeTitle =
+    params.title.trim().length >= 2
+      ? params.title.trim().slice(0, 140)
+      : `${params.title.trim()} ${params.contentType}`.slice(0, 140);
+  return {
+    title: safeTitle,
+    clientOrBrand: safeBrand,
+    format: normalizeContentType(params.contentType),
+    videoUrl: params.link.trim().slice(0, CADENCE_LIMITS.reelLinkMax),
+    deliveredDate: params.date,
+    monthKey: params.date.slice(0, 7),
   };
 }
 

@@ -75,10 +75,10 @@ service cloud.firestore {
         && data.editorUid is string && isValidId(data.editorUid)
         && data.editorName is string && data.editorName.size() >= 1 && data.editorName.size() <= 80
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
-        && data.clientOrBrand is string && data.clientOrBrand.size() <= 80
-        && data.format in ['Reel', 'Short', 'TikTok', 'Ad Cut', 'Other']
-        && data.videoUrl is string && data.videoUrl.size() >= 8 && data.videoUrl.size() <= 500
-        && data.videoUrl.matches('^https?://.+')
+        && data.clientOrBrand is string && data.clientOrBrand.size() >= 1 && data.clientOrBrand.size() <= 80
+        && data.format in ['Video', '', 'Reel', 'Short', 'TikTok', 'Ad Cut', 'Other']
+        && data.videoUrl is string && data.videoUrl.size() <= 500
+        && (data.videoUrl == '' || (data.videoUrl.size() >= 8 && data.videoUrl.matches('^https?://.+')))
         && (data.durationSec is int || data.durationSec is float)
         && data.durationSec >= 0 && data.durationSec <= 3600
         && data.deliveredDate is string && data.deliveredDate.size() == 10

@@ -23,7 +23,6 @@ import type {
   PayrollStatus,
   SubmissionStatus,
   UserProfile,
-  VideoFormat,
   VideoSubmission,
 } from '../types/ledger';
 import { OperationType, handleFirestoreError } from '../utils/firebaseError';
@@ -64,7 +63,7 @@ function mapSubmission(data: Record<string, unknown>, id: string): VideoSubmissi
     editorName: String(data.editorName ?? 'Editor'),
     title: String(data.title ?? ''),
     clientOrBrand: String(data.clientOrBrand ?? ''),
-    format: (String(data.format ?? 'Reel') as VideoFormat),
+    format: String(data.format ?? 'Video'),
     videoUrl: String(data.videoUrl ?? ''),
     durationSec: Number(data.durationSec ?? 0),
     deliveredDate: String(data.deliveredDate ?? ''),
@@ -220,7 +219,7 @@ export async function createSubmission(
   data: {
     title: string;
     clientOrBrand: string;
-    format: VideoFormat;
+    format: string;
     videoUrl: string;
     durationSec: number;
     deliveredDate: string;
@@ -262,7 +261,7 @@ export async function editorUpdateSubmission(
   data: {
     title: string;
     clientOrBrand: string;
-    format: VideoFormat;
+    format: string;
     videoUrl: string;
     durationSec: number;
     deliveredDate: string;

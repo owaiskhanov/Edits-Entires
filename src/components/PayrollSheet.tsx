@@ -6,7 +6,6 @@ import { formatCurrency, formatMonthLabel, sanitizeRate } from '../utils/ledger'
 interface PayrollSheetProps {
   rows: EditorPayrollRow[];
   monthKey: string;
-  readOnlyPreview?: boolean;
   onUpdateRate?: (editorUid: string, rate: number, currency: string) => Promise<void>;
   onExportSummaryCsv: () => void;
   onExportLineItemsCsv: () => void;
@@ -16,7 +15,6 @@ interface PayrollSheetProps {
 export function PayrollSheet({
   rows,
   monthKey,
-  readOnlyPreview = false,
   onUpdateRate,
   onExportSummaryCsv,
   onExportLineItemsCsv,
@@ -35,7 +33,6 @@ export function PayrollSheet({
   const totalUnpaidApproved = rows.reduce((acc, r) => acc + r.unpaidApprovedCount, 0);
   const totalPaidApproved = rows.reduce((acc, r) => acc + r.paidApprovedCount, 0);
 
-  // Sum payouts by currency so mixed currencies never produce misleading sums
   const uniqueCurrencies = Array.from(new Set(rows.map((r) => r.currency || 'USD')));
   const primaryCurrency = uniqueCurrencies.length === 1 ? uniqueCurrencies[0] : 'USD';
   const totalPayoutDue = rows.reduce((acc, r) => acc + r.payoutDue, 0);
@@ -69,17 +66,17 @@ export function PayrollSheet({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-        <div className="text-xs text-[#66758A]">
+        <div className="text-xs text-[#5C728F]">
           Showing approved edit counts for{' '}
-          <span className="font-medium text-[#141B24]">{formatMonthLabel(monthKey)}</span>. Only{' '}
-          <span className="font-medium text-[#141B24]">Approved</span> videos count toward payouts.
+          <span className="font-medium text-[#0F1E33]">{formatMonthLabel(monthKey)}</span>. Only{' '}
+          <span className="font-medium text-[#0F1E33]">Approved</span> videos count toward payouts.
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onExportSummaryCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1D5E4A] hover:bg-[#174C3C] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Export Summary CSV
@@ -87,7 +84,7 @@ export function PayrollSheet({
           <button
             type="button"
             onClick={onExportLineItemsCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141B24] bg-white border border-[#CFD6E0] hover:bg-[#F3F5F8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F1E33] bg-white border border-[#C3D4EC] hover:bg-[#EAF2FC] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Export Line Items CSV
@@ -95,16 +92,16 @@ export function PayrollSheet({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#4B586A] bg-white border border-[#CFD6E0] hover:bg-[#F3F5F8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#3E536E] bg-white border border-[#C3D4EC] hover:bg-[#EAF2FC] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" aria-hidden="true" />
             Print
           </button>
-          {!readOnlyPreview && onMarkMonthPaid && totalUnpaidApproved > 0 && (
+          {onMarkMonthPaid && totalUnpaidApproved > 0 && (
             <button
               type="button"
               onClick={onMarkMonthPaid}
-              className="px-3 py-1.5 text-xs font-medium text-[#1D5E4A] bg-white border border-[#1D5E4A]/40 hover:bg-[#1D5E4A]/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 text-xs font-medium text-[#2563EB] bg-white border border-[#2563EB]/40 hover:bg-[#EFF6FF] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Mark {totalUnpaidApproved} Unpaid as Paid
             </button>
@@ -112,27 +109,27 @@ export function PayrollSheet({
         </div>
       </div>
 
-      <div className="bg-white border border-[#E4E8EE] overflow-hidden">
+      <div className="bg-white border border-[#DCE6F4] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left min-w-[900px]">
             <thead>
-              <tr className="bg-[#F3F5F8] border-b border-[#CFD6E0] text-xs font-medium text-[#4B586A]">
-                <th className="w-11 px-3 py-2.5 border-r border-[#E4E8EE] text-center font-mono text-[11px] text-[#66758A]">
+              <tr className="bg-[#EAF2FC] border-b border-[#C3D4EC] text-xs font-medium text-[#3E536E]">
+                <th className="w-11 px-3 py-2.5 border-r border-[#DCE6F4] text-center font-mono text-[11px] text-[#5C728F]">
                   #
                 </th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] min-w-[200px]">Editor</th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] text-right whitespace-nowrap">Submitted</th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] text-right whitespace-nowrap">Pending</th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] text-right whitespace-nowrap">Changes Req.</th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] text-right whitespace-nowrap text-[#146C43]">
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] min-w-[200px]">Editor</th>
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] text-right whitespace-nowrap">Submitted</th>
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] text-right whitespace-nowrap">Pending</th>
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] text-right whitespace-nowrap">Changes Req.</th>
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] text-right whitespace-nowrap text-[#15803D]">
                   Approved
                 </th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] text-right whitespace-nowrap">Unpaid</th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] text-right whitespace-nowrap">Paid</th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] text-right whitespace-nowrap min-w-[155px]">
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] text-right whitespace-nowrap">Unpaid</th>
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] text-right whitespace-nowrap">Paid</th>
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] text-right whitespace-nowrap min-w-[155px]">
                   Rate / Video
                 </th>
-                <th className="px-3 py-2.5 border-r border-[#E4E8EE] text-right whitespace-nowrap">
+                <th className="px-3 py-2.5 border-r border-[#DCE6F4] text-right whitespace-nowrap">
                   Payout Due
                 </th>
                 <th className="px-3 py-2.5 text-right whitespace-nowrap">Already Paid</th>
@@ -141,7 +138,7 @@ export function PayrollSheet({
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-6 py-12 text-center text-sm text-[#66758A]">
+                  <td colSpan={11} className="px-6 py-12 text-center text-sm text-[#5C728F]">
                     No editor records found for {formatMonthLabel(monthKey)}.
                   </td>
                 </tr>
@@ -151,36 +148,36 @@ export function PayrollSheet({
                   return (
                     <tr
                       key={row.editorUid}
-                      className="border-b border-[#E4E8EE] text-[13px] hover:bg-[#F8F9FB] transition-colors"
+                      className="border-b border-[#DCE6F4] text-[13px] hover:bg-[#F2F7FE] transition-colors"
                     >
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-center font-mono text-[11px] tabular-nums text-[#8A96A8] bg-[#FAFBFC]">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-center font-mono text-[11px] tabular-nums text-[#5C728F] bg-[#F4F8FD]/70">
                         {idx + 1}
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE]">
-                        <div className="font-medium text-[#141B24]">{row.editorName}</div>
-                        <div className="text-[11px] text-[#66758A] font-mono truncate max-w-[240px]">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4]">
+                        <div className="font-medium text-[#0F1E33]">{row.editorName}</div>
+                        <div className="text-[11px] text-[#5C728F] font-mono truncate max-w-[240px]">
                           {row.email || '—'}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#4B586A]">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#3E536E]">
                         {row.submittedCount}
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#9A6700]">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#A16207]">
                         {row.pendingCount}
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#B42318]">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#B91C1C]">
                         {row.changesCount}
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums font-semibold text-[#146C43] bg-[#F0F8F4]/50">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums font-semibold text-[#15803D] bg-[#F0FDF4]">
                         {row.approvedCount}
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#141B24]">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#0F1E33]">
                         {row.unpaidApprovedCount}
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#66758A]">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#5C728F]">
                         {row.paidApprovedCount}
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right">
                         {isEditing ? (
                           <div className="flex flex-col items-end gap-1">
                             <div className="inline-flex items-center gap-1">
@@ -188,7 +185,7 @@ export function PayrollSheet({
                                 aria-label="Currency"
                                 value={draftCurrency}
                                 onChange={(e) => setDraftCurrency(e.target.value)}
-                                className="px-1.5 py-1 text-xs font-mono border border-[#CFD6E0] bg-white focus:outline-none focus:border-[#1D5E4A]"
+                                className="px-1.5 py-1 text-xs font-mono border border-[#C3D4EC] bg-white focus:outline-none focus:border-[#2563EB]"
                               >
                                 {PAYROLL_CURRENCIES.map((c) => (
                                   <option key={c} value={c}>
@@ -208,31 +205,31 @@ export function PayrollSheet({
                                   if (e.key === 'Enter') void commitRate(row.editorUid);
                                   if (e.key === 'Escape') setEditingUid(null);
                                 }}
-                                className="w-20 px-2 py-1 text-xs font-mono tabular-nums text-right border border-[#1D5E4A] bg-white focus:outline-none"
+                                className="w-20 px-2 py-1 text-xs font-mono tabular-nums text-right border border-[#2563EB] bg-white focus:outline-none"
                                 autoFocus
                               />
                             </div>
                             <div className="inline-flex items-center gap-2 text-[11px]">
-                              {rateError && <span className="text-[#B42318]">{rateError}</span>}
+                              {rateError && <span className="text-[#B91C1C]">{rateError}</span>}
                               <button
                                 type="button"
                                 disabled={savingUid === row.editorUid}
                                 onClick={() => void commitRate(row.editorUid)}
-                                className="font-medium text-[#1D5E4A] hover:underline cursor-pointer"
+                                className="font-medium text-[#2563EB] hover:underline cursor-pointer"
                               >
                                 Save
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingUid(null)}
-                                className="text-[#66758A] hover:text-[#141B24] cursor-pointer"
+                                className="text-[#5C728F] hover:text-[#0F1E33] cursor-pointer"
                               >
                                 Cancel
                               </button>
                             </div>
                           </div>
-                        ) : readOnlyPreview || !onUpdateRate ? (
-                          <span className="font-mono text-xs tabular-nums text-[#4B586A]">
+                        ) : !onUpdateRate ? (
+                          <span className="font-mono text-xs tabular-nums text-[#3E536E]">
                             {formatCurrency(row.payRatePerVideo, row.currency)}
                           </span>
                         ) : (
@@ -240,16 +237,16 @@ export function PayrollSheet({
                             type="button"
                             onClick={() => startEditRate(row)}
                             title="Click to edit per-video rate"
-                            className="font-mono text-xs tabular-nums text-[#141B24] hover:text-[#1D5E4A] hover:underline cursor-pointer"
+                            className="font-mono text-xs tabular-nums text-[#0F1E33] hover:text-[#2563EB] hover:underline cursor-pointer"
                           >
                             {formatCurrency(row.payRatePerVideo, row.currency)}
                           </button>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums font-medium text-[#141B24]">
+                      <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums font-medium text-[#0F1E33]">
                         {formatCurrency(row.payoutDue, row.currency)}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#66758A]">
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#5C728F]">
                         {formatCurrency(row.paidAmount, row.currency)}
                       </td>
                     </tr>
@@ -260,38 +257,38 @@ export function PayrollSheet({
 
             {rows.length > 0 && (
               <tfoot>
-                <tr className="bg-[#F3F5F8] border-t border-[#CFD6E0] text-xs font-semibold text-[#141B24]">
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-center font-mono text-[11px] text-[#66758A]">
+                <tr className="bg-[#EAF2FC] border-t border-[#C3D4EC] text-xs font-semibold text-[#0F1E33]">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-center font-mono text-[11px] text-[#5C728F]">
                     Σ
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE]">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4]">
                     Total ({rows.length} {rows.length === 1 ? 'editor' : 'editors'})
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums">
                     {totalSubmitted}
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#9A6700]">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#A16207]">
                     {totalPending}
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#B42318]">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#B91C1C]">
                     {totalChanges}
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#146C43]">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#15803D]">
                     {totalApproved}
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums">
                     {totalUnpaidApproved}
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#66758A]">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#5C728F]">
                     {totalPaidApproved}
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right text-[#66758A] font-normal">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right text-[#5C728F] font-normal">
                     {hasMixedCurrencies ? 'Mixed' : primaryCurrency}
                   </td>
-                  <td className="px-3 py-2.5 border-r border-[#E4E8EE] text-right font-mono tabular-nums text-[#1D5E4A]">
+                  <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#2563EB]">
                     {hasMixedCurrencies ? 'See rows' : formatCurrency(totalPayoutDue, primaryCurrency)}
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#66758A]">
+                  <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#5C728F]">
                     {hasMixedCurrencies ? 'See rows' : formatCurrency(totalPaidAmount, primaryCurrency)}
                   </td>
                 </tr>
@@ -301,11 +298,9 @@ export function PayrollSheet({
         </div>
       </div>
 
-      {!readOnlyPreview && (
-        <p className="text-xs text-[#66758A] no-print">
-          Tip: Click any editor&apos;s Rate / Video cell to adjust their payout rate and currency. Changes are saved immediately and kept private between you and that editor.
-        </p>
-      )}
+      <p className="text-xs text-[#5C728F] no-print">
+        Tip: Click any editor&apos;s Rate / Video cell to adjust their payout rate and currency.
+      </p>
     </div>
   );
 }

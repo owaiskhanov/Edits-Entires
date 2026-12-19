@@ -92,20 +92,20 @@
         },
         "clientOrBrand": {
           "type": "string",
+          "minLength": 1,
           "maxLength": 80,
-          "description": "Optional client, channel, or campaign name."
+          "description": "Studio brand name selected from the alphabetical brand list."
         },
         "format": {
           "type": "string",
-          "enum": ["Reel", "Short", "TikTok", "Ad Cut", "Other"],
-          "description": "Short-form video format category."
+          "enum": ["Video", "", "Reel", "Short", "TikTok", "Ad Cut", "Other"],
+          "description": "Internal compatibility field; defaults to Video and is hidden from the UI."
         },
         "videoUrl": {
           "type": "string",
-          "minLength": 8,
           "maxLength": 500,
-          "pattern": "^https?://.+",
-          "description": "Link to review the edited video."
+          "pattern": "^(|https?://.+)$",
+          "description": "Optional link to review the edited video."
         },
         "durationSec": {
           "type": "number",

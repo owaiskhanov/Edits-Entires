@@ -5,19 +5,19 @@
   --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-canvas: #fafbfc;
+  --color-canvas: #f4f8fd;
   --color-sheet: #ffffff;
-  --color-grid: #e4e8ee;
-  --color-grid-strong: #cfd6e0;
-  --color-band: #f3f5f8;
-  --color-ink: #141b24;
-  --color-ink-secondary: #4b586a;
-  --color-ink-muted: #66758a;
-  --color-ledger: #1d5e4a;
-  --color-ledger-hover: #174c3c;
-  --color-status-approved: #146c43;
-  --color-status-pending: #9a6700;
-  --color-status-changes: #b42318;
+  --color-grid: #dce6f4;
+  --color-grid-strong: #c3d4ec;
+  --color-band: #eaf2fc;
+  --color-ink: #0f1e33;
+  --color-ink-secondary: #3e536e;
+  --color-ink-muted: #5c728f;
+  --color-ledger: #2563eb;
+  --color-ledger-hover: #1d4ed8;
+  --color-status-approved: #15803d;
+  --color-status-pending: #a16207;
+  --color-status-changes: #b91c1c;
 }
 
 @layer base {
@@ -44,7 +44,6 @@
   }
 }
 
-/* Crisp printable payroll statement styles */
 @media print {
   body {
     background: #ffffff !important;

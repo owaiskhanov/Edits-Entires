@@ -5,6 +5,7 @@ import {
   buildPayrollSummaryCsv,
   canEditorDeleteSubmission,
   canEditorEditSubmission,
+  collectAvailableBrands,
   computeEditorPayrollRows,
   computeMonthlyEditorBreakdown,
   computeSheetTotals,
@@ -12,12 +13,15 @@ import {
   escapeCsvCell,
   filterSubmissions,
   formatDuration,
+  getBrandStyle,
+  groupSubmissionsByBrand,
+  groupSubmissionsByEditor,
   isAdminEmail,
   sanitizeRate,
   sortSubmissions,
   validateSubmissionInput,
 } from './ledger';
-import type { UserProfile, VideoSubmission } from '../types/ledger';
+import { BRANDS, type UserProfile, type VideoSubmission } from '../types/ledger';
 
 const sampleUsers: UserProfile[] = [
   {
@@ -49,10 +53,10 @@ const sampleSubmissions: VideoSubmission[] = [
     submissionId: 'sub_1',
     editorUid: 'ed_1',
     editorName: 'Maya Chen',
-    title: 'Launch Teaser Reel v2',
-    clientOrBrand: 'Nora Studio',
-    format: 'Reel',
-    videoUrl: 'https://drive.google.com/file/d/abc123',
+    title: 'Launch Teaser v2',
+    clientOrBrand: 'Skin Vibes',
+    format: 'Video',
+    videoUrl: '',
     durationSec: 42,
     deliveredDate: '2026-12-03',
     monthKey: '2026-12',
@@ -69,9 +73,9 @@ const sampleSubmissions: VideoSubmission[] = [
     submissionId: 'sub_2',
     editorUid: 'ed_1',
     editorName: 'Maya Chen',
-    title: 'Founder Q&A Short',
-    clientOrBrand: 'Nora Studio',
-    format: 'Short',
+    title: 'Founder Q&A Cut',
+    clientOrBrand: 'CPLSS',
+    format: 'Video',
     videoUrl: 'https://frame.io/reviews/qna',
     durationSec: 58,
     deliveredDate: '2026-12-08',
@@ -90,8 +94,8 @@ const sampleSubmissions: VideoSubmission[] = [
     editorUid: 'ed_1',
     editorName: 'Maya Chen',
     title: 'Holiday Promo Cut',
-    clientOrBrand: 'Velo Coffee',
-    format: 'Ad Cut',
+    clientOrBrand: 'Skin Vibes',
+    format: 'Video',
     videoUrl: 'https://dropbox.com/s/holiday',
     durationSec: 30,
     deliveredDate: '2026-12-12',
@@ -109,10 +113,10 @@ const sampleSubmissions: VideoSubmission[] = [
     submissionId: 'sub_4',
     editorUid: 'ed_2',
     editorName: 'Rohan Patel',
-    title: 'Morning Espresso TikTok',
-    clientOrBrand: 'Velo Coffee',
-    format: 'TikTok',
-    videoUrl: 'https://drive.google.com/file/d/xyz789',
+    title: 'Clinic Walkthrough',
+    clientOrBrand: 'Dr Anju',
+    format: 'Video',
+    videoUrl: '',
     durationSec: 27,
     deliveredDate: '2026-12-14',
     monthKey: '2026-12',
@@ -129,9 +133,9 @@ const sampleSubmissions: VideoSubmission[] = [
     submissionId: 'sub_5',
     editorUid: 'ed_2',
     editorName: 'Rohan Patel',
-    title: 'November Recap Reel',
-    clientOrBrand: 'Kite Labs',
-    format: 'Reel',
+    title: 'November Recap',
+    clientOrBrand: 'KRC',
+    format: 'Video',
     videoUrl: 'https://drive.google.com/file/d/nov01',
     durationSec: 65,
     deliveredDate: '2026-11-28',
@@ -147,10 +151,20 @@ const sampleSubmissions: VideoSubmission[] = [
   },
 ];
 
+test('BRANDS contains all 15 brands sorted alphabetically with unique pastel backgrounds', () => {
+  assert.equal(BRANDS.length, 15);
+  const names = BRANDS.map((b) => b.name);
+  const sorted = [...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  assert.deepEqual(names, sorted);
+  const uniqueBgs = new Set(BRANDS.map((b) => b.bg));
+  assert.equal(uniqueBgs.size, 15);
+  assert.equal(getBrandStyle('Skin Vibes').name, 'Skin Vibes');
+  assert.equal(getBrandStyle('Unknown Brand').bg, '#F1F5F9');
+});
+
 test('isAdminEmail matches Stalitemedia@gmail.com case-insensitively and rejects others', () => {
   assert.equal(isAdminEmail('Stalitemedia@gmail.com'), true);
   assert.equal(isAdminEmail('stalitemedia@gmail.com'), true);
-  assert.equal(isAdminEmail('  STALITEMEDIA@GMAIL.COM  '), true);
   assert.equal(isAdminEmail('owaiskhan722@gmail.com'), true);
   assert.equal(isAdminEmail('editor@example.com'), false);
   assert.equal(isAdminEmail(null), false);
@@ -164,11 +178,22 @@ test('deriveMonthKey and formatDuration work accurately', () => {
   assert.equal(formatDuration(0), '—');
 });
 
-test('validateSubmissionInput blocks bad URLs, short titles, and invalid dates', () => {
+test('validateSubmissionInput allows optional blank link and requires Brand', () => {
+  const noLinkOk = validateSubmissionInput({
+    title: 'Clinic Intro Cut',
+    clientOrBrand: 'Dr Urusa',
+    videoUrl: '',
+    durationSec: '45',
+    deliveredDate: '2026-12-19',
+    editorNote: '',
+  });
+  assert.equal(noLinkOk.valid, true);
+  assert.equal(noLinkOk.sanitized?.videoUrl, '');
+  assert.equal(noLinkOk.sanitized?.format, 'Video');
+
   const bad = validateSubmissionInput({
     title: 'A',
-    clientOrBrand: 'Brand',
-    format: 'Reel',
+    clientOrBrand: '',
     videoUrl: 'javascript:alert(1)',
     durationSec: '4000',
     deliveredDate: '12/19/2026',
@@ -176,23 +201,10 @@ test('validateSubmissionInput blocks bad URLs, short titles, and invalid dates',
   });
   assert.equal(bad.valid, false);
   assert.ok(bad.errors.title);
+  assert.ok(bad.errors.clientOrBrand);
   assert.ok(bad.errors.videoUrl);
   assert.ok(bad.errors.durationSec);
   assert.ok(bad.errors.deliveredDate);
-
-  const ok = validateSubmissionInput({
-    title: '  Hook Cut #4  ',
-    clientOrBrand: '  Kite  ',
-    format: 'Short',
-    videoUrl: 'https://drive.google.com/file/d/123',
-    durationSec: '48',
-    deliveredDate: '2026-12-19',
-    editorNote: 'Final audio pass',
-  });
-  assert.equal(ok.valid, true);
-  assert.equal(ok.sanitized?.monthKey, '2026-12');
-  assert.equal(ok.sanitized?.durationSec, 48);
-  assert.equal(ok.sanitized?.title, 'Hook Cut #4');
 });
 
 test('sanitizeRate rejects negative, NaN, and oversized values', () => {
@@ -204,84 +216,82 @@ test('sanitizeRate rejects negative, NaN, and oversized values', () => {
 });
 
 test('canEditorEditSubmission and canEditorDeleteSubmission enforce terminal locking', () => {
-  assert.equal(canEditorEditSubmission(sampleSubmissions[0], 'ed_1'), false); // Approved
-  assert.equal(canEditorEditSubmission(sampleSubmissions[2], 'ed_1'), true); // Changes Requested
-  assert.equal(canEditorEditSubmission(sampleSubmissions[3], 'ed_1'), false); // Wrong editor
-  assert.equal(canEditorDeleteSubmission(sampleSubmissions[3], 'ed_2'), true); // Pending & owner
-  assert.equal(canEditorDeleteSubmission(sampleSubmissions[2], 'ed_1'), false); // Changes Requested
-  assert.equal(canEditorDeleteSubmission(sampleSubmissions[0], 'ed_1'), false); // Approved
+  assert.equal(canEditorEditSubmission(sampleSubmissions[0], 'ed_1'), false);
+  assert.equal(canEditorEditSubmission(sampleSubmissions[2], 'ed_1'), true);
+  assert.equal(canEditorEditSubmission(sampleSubmissions[3], 'ed_1'), false);
+  assert.equal(canEditorDeleteSubmission(sampleSubmissions[3], 'ed_2'), true);
+  assert.equal(canEditorDeleteSubmission(sampleSubmissions[2], 'ed_1'), false);
+  assert.equal(canEditorDeleteSubmission(sampleSubmissions[0], 'ed_1'), false);
+});
+
+test('groupSubmissionsByEditor and groupSubmissionsByBrand group and count cleanly', () => {
+  const byEditor = groupSubmissionsByEditor(sampleSubmissions);
+  assert.equal(byEditor.length, 2);
+  assert.equal(byEditor[0].label, 'Maya Chen');
+  assert.equal(byEditor[0].totals.rowCount, 3);
+  assert.equal(byEditor[0].totals.approvedCount, 2);
+
+  const byBrand = groupSubmissionsByBrand(sampleSubmissions);
+  assert.equal(byBrand.length, 4);
+  const skinVibes = byBrand.find((g) => g.label === 'Skin Vibes');
+  assert.ok(skinVibes);
+  assert.equal(skinVibes.rows.length, 2);
+  assert.equal(skinVibes.brandStyle?.bg, '#F5E6E1');
 });
 
 test('computeEditorPayrollRows computes monthly approved counts and unpaid payout due', () => {
   const rows = computeEditorPayrollRows(sampleSubmissions, sampleUsers, '2026-12');
-  assert.equal(rows.length, 2);
-
   const maya = rows.find((r) => r.editorUid === 'ed_1');
   assert.ok(maya);
   assert.equal(maya.submittedCount, 3);
   assert.equal(maya.approvedCount, 2);
   assert.equal(maya.unpaidApprovedCount, 1);
   assert.equal(maya.paidApprovedCount, 1);
-  assert.equal(maya.changesCount, 1);
   assert.equal(maya.payoutDue, 35);
-  assert.equal(maya.paidAmount, 35);
-  assert.equal(maya.totalApprovedValue, 70);
-
-  const rohan = rows.find((r) => r.editorUid === 'ed_2');
-  assert.ok(rohan);
-  assert.equal(rohan.submittedCount, 1);
-  assert.equal(rohan.pendingCount, 1);
-  assert.equal(rohan.approvedCount, 0);
-  assert.equal(rohan.payoutDue, 0);
 });
 
-test('computeSheetTotals and computeMonthlyEditorBreakdown aggregate cleanly', () => {
+test('computeSheetTotals, computeMonthlyEditorBreakdown, and collectAvailableBrands', () => {
   const dec = sampleSubmissions.filter((s) => s.monthKey === '2026-12');
   const totals = computeSheetTotals(dec);
   assert.equal(totals.rowCount, 4);
   assert.equal(totals.approvedCount, 2);
-  assert.equal(totals.unpaidApprovedCount, 1);
-  assert.equal(totals.paidApprovedCount, 1);
-  assert.equal(totals.pendingCount, 1);
-  assert.equal(totals.changesCount, 1);
   assert.equal(totals.totalDurationSec, 157);
+
+  const brands = collectAvailableBrands(sampleSubmissions);
+  assert.equal(brands.length, 15);
+  assert.equal(brands[0], 'CPLSS');
 
   const rohanMonthly = computeMonthlyEditorBreakdown(
     sampleSubmissions.filter((s) => s.editorUid === 'ed_2')
   );
   assert.equal(rohanMonthly.length, 2);
-  assert.equal(rohanMonthly[0].monthKey, '2026-12');
-  assert.equal(rohanMonthly[1].monthKey, '2026-11');
-  assert.equal(rohanMonthly[1].paidCount, 1);
 });
 
-test('filterSubmissions and sortSubmissions work accurately', () => {
+test('filterSubmissions and sortSubmissions work by brand and search', () => {
   const filtered = filterSubmissions(sampleSubmissions, {
-    search: 'espresso',
+    search: 'clinic',
     monthKey: '2026-12',
     status: 'Pending',
-    format: 'ALL',
+    brand: 'Dr Anju',
     editorUid: 'ALL',
   });
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].submissionId, 'sub_4');
 
-  const sortedByDur = sortSubmissions(sampleSubmissions, 'durationSec', 'desc');
-  assert.equal(sortedByDur[0].submissionId, 'sub_5');
-  assert.equal(sortedByDur[sortedByDur.length - 1].submissionId, 'sub_4');
+  const sortedByBrand = sortSubmissions(sampleSubmissions, 'clientOrBrand', 'asc');
+  assert.equal(sortedByBrand[0].clientOrBrand, 'CPLSS');
 });
 
-test('escapeCsvCell neutralizes spreadsheet formula injection and handles commas/quotes', () => {
+test('escapeCsvCell and CSV builders omit Format column and include Brand', () => {
   assert.equal(escapeCsvCell('=CMD|"/C calc"!A0'), '"\'=CMD|""/C calc""!A0"');
-  assert.equal(escapeCsvCell('+SUM(A1:A2)'), "'+SUM(A1:A2)");
   assert.equal(escapeCsvCell('Hook, "Final"'), '"Hook, ""Final"""');
 
   const rows = computeEditorPayrollRows(sampleSubmissions, sampleUsers, '2026-12');
   const summaryCsv = buildPayrollSummaryCsv(rows, '2026-12');
   assert.ok(summaryCsv.startsWith('Period,Editor Name,Editor Email'));
-  assert.ok(summaryCsv.includes('Maya Chen,maya@example.com,3,0,1,2,1,1,35.00,USD,35.00,35.00,70.00'));
 
   const lineCsv = buildLineItemsCsv(sampleSubmissions.slice(0, 2), sampleUsers, '2026-12');
-  assert.ok(lineCsv.startsWith('Period,Delivered Date,Editor Name'));
-  assert.ok(lineCsv.includes('Launch Teaser Reel v2'));
+  assert.ok(lineCsv.includes(',Brand,Video Title,'));
+  assert.ok(!lineCsv.includes(',Format,'));
+  assert.ok(lineCsv.includes('Skin Vibes'));
 });

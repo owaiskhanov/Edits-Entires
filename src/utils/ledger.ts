@@ -1,7 +1,10 @@
 import {
   ADMIN_EMAILS,
-  VIDEO_FORMATS,
+  BRANDS,
+  DEFAULT_BRAND_STYLE,
+  type BrandStyle,
   type EditorPayrollRow,
+  type GroupedSubmissionSection,
   type MonthlyBreakdownRow,
   type SheetTotals,
   type SortDirection,
@@ -9,7 +12,6 @@ import {
   type SubmissionFilters,
   type SubmissionFormInput,
   type UserProfile,
-  type VideoFormat,
   type VideoSubmission,
 } from '../types/ledger';
 
@@ -19,7 +21,6 @@ export const FIELD_LIMITS = {
   titleMin: 2,
   titleMax: 140,
   clientMax: 80,
-  urlMin: 8,
   urlMax: 500,
   durationMin: 0,
   durationMax: 3600,
@@ -32,6 +33,15 @@ export const URL_PATTERN = /^https?:\/\/.+/i;
 export const DATE_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 export const MONTH_PATTERN = /^[0-9]{4}-[0-9]{2}$/;
 export const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+const BRAND_MAP = new Map<string, BrandStyle>(
+  BRANDS.map((b) => [b.name.toLowerCase(), b])
+);
+
+export function getBrandStyle(brandName: string): BrandStyle {
+  const key = brandName.trim().toLowerCase();
+  return BRAND_MAP.get(key) ?? { ...DEFAULT_BRAND_STYLE, name: brandName || 'Unassigned' };
+}
 
 export function isAdminEmail(email: string | null | undefined): boolean {
   if (!email) return false;
@@ -140,7 +150,7 @@ export interface ValidationResult {
   sanitized?: {
     title: string;
     clientOrBrand: string;
-    format: VideoFormat;
+    format: string;
     videoUrl: string;
     durationSec: number;
     deliveredDate: string;
@@ -160,27 +170,28 @@ export function validateSubmissionInput(input: SubmissionFormInput): ValidationR
   }
 
   const clientOrBrand = input.clientOrBrand.trim();
-  if (clientOrBrand.length > FIELD_LIMITS.clientMax) {
-    errors.clientOrBrand = `Keep client/brand under ${FIELD_LIMITS.clientMax} characters.`;
+  if (!clientOrBrand) {
+    errors.clientOrBrand = 'Select a brand.';
+  } else if (clientOrBrand.length > FIELD_LIMITS.clientMax) {
+    errors.clientOrBrand = `Keep brand name under ${FIELD_LIMITS.clientMax} characters.`;
   }
 
-  if (!VIDEO_FORMATS.includes(input.format)) {
-    errors.format = 'Select a valid video format.';
-  }
-
+  // Video URL is now optional; if provided, must be http:// or https://
   const videoUrl = input.videoUrl.trim();
-  if (videoUrl.length < FIELD_LIMITS.urlMin || !URL_PATTERN.test(videoUrl)) {
-    errors.videoUrl = 'Enter a valid http:// or https:// video link.';
-  } else if (videoUrl.length > FIELD_LIMITS.urlMax) {
-    errors.videoUrl = `Keep URL under ${FIELD_LIMITS.urlMax} characters.`;
-  } else {
-    try {
-      const parsed = new URL(videoUrl);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        errors.videoUrl = 'Only http:// and https:// links are allowed.';
+  if (videoUrl !== '') {
+    if (videoUrl.length > FIELD_LIMITS.urlMax) {
+      errors.videoUrl = `Keep URL under ${FIELD_LIMITS.urlMax} characters.`;
+    } else if (!URL_PATTERN.test(videoUrl)) {
+      errors.videoUrl = 'Enter a valid http:// or https:// link, or leave blank.';
+    } else {
+      try {
+        const parsed = new URL(videoUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          errors.videoUrl = 'Only http:// and https:// links are allowed.';
+        }
+      } catch {
+        errors.videoUrl = 'Enter a valid link URL, or leave blank.';
       }
-    } catch {
-      errors.videoUrl = 'Enter a valid video link URL.';
     }
   }
 
@@ -216,7 +227,7 @@ export function validateSubmissionInput(input: SubmissionFormInput): ValidationR
     sanitized: {
       title,
       clientOrBrand,
-      format: input.format,
+      format: 'Video',
       videoUrl,
       durationSec,
       deliveredDate,
@@ -251,18 +262,35 @@ export function collectAvailableMonths(submissions: VideoSubmission[]): string[]
   return Array.from(set).sort((a, b) => b.localeCompare(a));
 }
 
+export function collectAvailableBrands(submissions: VideoSubmission[]): string[] {
+  const map = new Map<string, string>();
+  for (const brand of BRANDS) {
+    map.set(brand.name.toLowerCase(), brand.name);
+  }
+  for (const sub of submissions) {
+    const trimmed = sub.clientOrBrand.trim();
+    if (trimmed && !map.has(trimmed.toLowerCase())) {
+      map.set(trimmed.toLowerCase(), trimmed);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' })
+  );
+}
+
 export function filterSubmissions(
   submissions: VideoSubmission[],
   filters: SubmissionFilters
 ): VideoSubmission[] {
   const needle = filters.search.trim().toLowerCase();
+  const brandNeedle = filters.brand.trim().toLowerCase();
   return submissions.filter((row) => {
     if (filters.monthKey !== 'ALL' && row.monthKey !== filters.monthKey) return false;
     if (filters.status !== 'ALL' && row.status !== filters.status) return false;
-    if (filters.format !== 'ALL' && row.format !== filters.format) return false;
+    if (filters.brand !== 'ALL' && row.clientOrBrand.trim().toLowerCase() !== brandNeedle) return false;
     if (filters.editorUid !== 'ALL' && row.editorUid !== filters.editorUid) return false;
     if (needle) {
-      const hay = `${row.title} ${row.editorName} ${row.clientOrBrand} ${row.format} ${row.editorNote} ${row.adminNote}`.toLowerCase();
+      const hay = `${row.title} ${row.editorName} ${row.clientOrBrand} ${row.editorNote} ${row.adminNote}`.toLowerCase();
       if (!hay.includes(needle)) return false;
     }
     return true;
@@ -324,6 +352,54 @@ export function computeSheetTotals(submissions: VideoSubmission[]): SheetTotals 
   };
 }
 
+export function groupSubmissionsByEditor(
+  submissions: VideoSubmission[]
+): GroupedSubmissionSection[] {
+  const map = new Map<string, { label: string; rows: VideoSubmission[] }>();
+  for (const row of submissions) {
+    const key = row.editorUid || row.editorName || 'unknown';
+    const existing = map.get(key);
+    if (existing) {
+      existing.rows.push(row);
+    } else {
+      map.set(key, { label: row.editorName || 'Editor', rows: [row] });
+    }
+  }
+  return Array.from(map.entries())
+    .map(([key, value]) => ({
+      key,
+      label: value.label,
+      rows: value.rows,
+      totals: computeSheetTotals(value.rows),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+}
+
+export function groupSubmissionsByBrand(
+  submissions: VideoSubmission[]
+): GroupedSubmissionSection[] {
+  const map = new Map<string, { label: string; rows: VideoSubmission[] }>();
+  for (const row of submissions) {
+    const label = row.clientOrBrand.trim() || 'Unassigned';
+    const key = label.toLowerCase();
+    const existing = map.get(key);
+    if (existing) {
+      existing.rows.push(row);
+    } else {
+      map.set(key, { label, rows: [row] });
+    }
+  }
+  return Array.from(map.entries())
+    .map(([key, value]) => ({
+      key,
+      label: value.label,
+      rows: value.rows,
+      totals: computeSheetTotals(value.rows),
+      brandStyle: getBrandStyle(value.label),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+}
+
 export function computeEditorPayrollRows(
   submissions: VideoSubmission[],
   users: UserProfile[],
@@ -364,7 +440,6 @@ export function computeEditorPayrollRows(
     return created;
   };
 
-  // Include registered editors even if they have 0 submissions this month
   for (const user of users) {
     if (user.role === 'editor') {
       ensureRow(user.uid, user.displayName);
@@ -502,9 +577,8 @@ export function buildLineItemsCsv(
     'Delivered Date',
     'Editor Name',
     'Editor Email',
+    'Brand',
     'Video Title',
-    'Client / Brand',
-    'Format',
     'Duration (sec)',
     'Approval Status',
     'Payroll Status',
@@ -526,9 +600,8 @@ export function buildLineItemsCsv(
         sub.deliveredDate,
         sub.editorName,
         profile?.email ?? '',
-        sub.title,
         sub.clientOrBrand,
-        sub.format,
+        sub.title,
         sub.durationSec,
         sub.status,
         sub.payrollStatus,

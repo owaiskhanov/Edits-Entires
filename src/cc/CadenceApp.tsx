@@ -1,0 +1,711 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { ArrowLeft, MoreHorizontal, Plus } from 'lucide-react';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { auth, googleProvider } from '../firebase';
+import { AddReelModal } from './AddReelModal';
+import { BrandCalendarView } from './BrandCalendarView';
+import { BrandLogo } from './BrandLogo';
+import { BrandModal } from './BrandModal';
+import {
+  createCloudBrand,
+  createCloudReel,
+  deleteCloudBrand,
+  deleteCloudReel,
+  fetchBrandMonthCounts,
+  loadLocalBrands,
+  loadLocalReels,
+  saveLocalBrands,
+  saveLocalReels,
+  seedPresetBrandsCloud,
+  subscribeBrandReels,
+  subscribeCadenceBrands,
+  updateCloudBrand,
+  updateCloudReel,
+} from './cadenceService';
+import {
+  countBrandReelsForMonth,
+  formatReelCountLabel,
+  generateCadenceId,
+  getCadenceTheme,
+  getMonthKey,
+  getTodayStr,
+  shiftMonth,
+} from './cadenceUtils';
+import { DeleteBrandModal } from './DeleteBrandModal';
+import { EditReelModal } from './EditReelModal';
+import type {
+  CadenceBrand,
+  CadenceReel,
+  CadenceThemeId,
+  ReelStage,
+  ReelStageFilter,
+} from './types';
+
+function CadenceShell() {
+  const now = useMemo(() => new Date(), []);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [brands, setBrands] = useState<CadenceBrand[]>([]);
+  const [localReels, setLocalReels] = useState<CadenceReel[]>([]);
+  const [activeBrandReels, setActiveBrandReels] = useState<CadenceReel[]>([]);
+  const [cloudMonthCounts, setCloudMonthCounts] = useState<Map<string, number>>(new Map());
+  const [loadingBrands, setLoadingBrands] = useState(true);
+  const [loadingReels, setLoadingReels] = useState(false);
+  const [seedingCloud, setSeedingCloud] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [activeBrandId, setActiveBrandId] = useState<string | null>(null);
+  const [viewYear, setViewYear] = useState(now.getFullYear());
+  const [viewMonth, setViewMonth] = useState(now.getMonth());
+  const [selectedDate, setSelectedDate] = useState(getTodayStr());
+  const [stageFilter, setStageFilter] = useState<ReelStageFilter>('All');
+
+  const [openMenuBrandId, setOpenMenuBrandId] = useState<string | null>(null);
+  const [brandModalState, setBrandModalState] = useState<{
+    open: boolean;
+    mode: 'create' | 'edit';
+    brand: CadenceBrand | null;
+  }>({ open: false, mode: 'create', brand: null });
+  const [brandToDelete, setBrandToDelete] = useState<CadenceBrand | null>(null);
+  const [addReelDate, setAddReelDate] = useState<string | null>(null);
+  const [editingReel, setEditingReel] = useState<CadenceReel | null>(null);
+  const [busySaving, setBusySaving] = useState(false);
+
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+
+  const isCloud = Boolean(authUser && authUser.emailVerified);
+  const currentMonthKey = getMonthKey(viewYear, viewMonth);
+  const activeBrand = useMemo(
+    () => brands.find((b) => b.brandId === activeBrandId) ?? null,
+    [brands, activeBrandId]
+  );
+
+  // Sync document title for /cc without affecting Stalite Ledger at /
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = activeBrand ? `${activeBrand.name} — Cadence` : 'Cadence';
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [activeBrand]);
+
+  // Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      setNotice(null);
+    });
+    return unsub;
+  }, []);
+
+  // Load brands from Firestore (cloud) or localStorage (local)
+  useEffect(() => {
+    if (!authReady) return;
+    if (isCloud && authUser) {
+      setLoadingBrands(true);
+      const unsub = subscribeCadenceBrands(
+        authUser.uid,
+        (nextBrands) => {
+          setBrands(nextBrands);
+          setLoadingBrands(false);
+        },
+        (err) => {
+          setLoadingBrands(false);
+          setNotice(err instanceof Error ? 'Unable to load your synced brands right now.' : 'Sync error.');
+        }
+      );
+      return unsub;
+    } else {
+      setBrands(loadLocalBrands());
+      setLocalReels(loadLocalReels());
+      setLoadingBrands(false);
+    }
+  }, [authReady, isCloud, authUser]);
+
+  // Load active brand reels live in cloud mode
+  useEffect(() => {
+    if (!isCloud || !authUser || !activeBrandId) {
+      setActiveBrandReels([]);
+      setLoadingReels(false);
+      return;
+    }
+    setLoadingReels(true);
+    const unsub = subscribeBrandReels(
+      authUser.uid,
+      activeBrandId,
+      (nextReels) => {
+        setActiveBrandReels(nextReels);
+        setLoadingReels(false);
+        const count = nextReels.filter((r) => r.monthKey === currentMonthKey).length;
+        setCloudMonthCounts((prev) => {
+          if (prev.get(activeBrandId) === count) return prev;
+          const copy = new Map(prev);
+          copy.set(activeBrandId, count);
+          return copy;
+        });
+      },
+      () => {
+        setLoadingReels(false);
+        setNotice('Unable to load Reels for this brand.');
+      }
+    );
+    return unsub;
+  }, [isCloud, authUser, activeBrandId, currentMonthKey]);
+
+  // Refresh grid month counts in cloud mode when landing grid is shown
+  useEffect(() => {
+    if (!isCloud || !authUser || activeBrandId || brands.length === 0) return;
+    let cancelled = false;
+    const thisMonthKey = getMonthKey(now.getFullYear(), now.getMonth());
+    fetchBrandMonthCounts(authUser.uid, brands, thisMonthKey)
+      .then((counts) => {
+        if (!cancelled) setCloudMonthCounts(counts);
+      })
+      .catch(() => {
+        // Keep last visible counts quietly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloud, authUser, activeBrandId, brands, now]);
+
+  // Close open brand card menu on outside click or Escape
+  useEffect(() => {
+    if (!openMenuBrandId) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuBrandId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuBrandId(null);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenuBrandId]);
+
+  // Reset activeBrandId if brand was deleted
+  useEffect(() => {
+    if (activeBrandId && !brands.some((b) => b.brandId === activeBrandId)) {
+      setActiveBrandId(null);
+    }
+  }, [brands, activeBrandId]);
+
+  const currentCalendarMonthKey = getMonthKey(now.getFullYear(), now.getMonth());
+  const localMonthCounts = useMemo(
+    () => countBrandReelsForMonth(localReels, currentCalendarMonthKey),
+    [localReels, currentCalendarMonthKey]
+  );
+
+  const visibleBrandReels = useMemo(() => {
+    if (!activeBrandId) return [];
+    if (isCloud) return activeBrandReels;
+    return localReels.filter((r) => r.brandId === activeBrandId);
+  }, [activeBrandId, isCloud, activeBrandReels, localReels]);
+
+  const handleSignIn = useCallback(async () => {
+    setNotice(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      setActiveBrandId(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('popup-closed-by-user')) {
+        setNotice('Sign-in was interrupted. Please try again.');
+      }
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setNotice(null);
+    await signOut(auth);
+    setActiveBrandId(null);
+    setOpenMenuBrandId(null);
+  }, []);
+
+  const handleSaveBrand = useCallback(
+    async (values: { name: string; logoUrl: string; theme: CadenceThemeId }) => {
+      setBusySaving(true);
+      setNotice(null);
+      try {
+        if (brandModalState.mode === 'edit' && brandModalState.brand) {
+          const targetId = brandModalState.brand.brandId;
+          if (isCloud && authUser) {
+            await updateCloudBrand(targetId, values);
+          } else {
+            const next = brands.map((b) =>
+              b.brandId === targetId
+                ? { ...b, ...values, updatedAtMs: Date.now() }
+                : b
+            );
+            setBrands(next);
+            saveLocalBrands(next);
+          }
+        } else {
+          if (isCloud && authUser) {
+            const maxOrder = brands.reduce((m, b) => Math.max(m, b.orderIndex), -1);
+            await createCloudBrand(authUser.uid, values, maxOrder + 1);
+          } else {
+            const stamp = Date.now();
+            const newBrand: CadenceBrand = {
+              brandId: generateCadenceId('brand'),
+              ownerId: 'local',
+              name: values.name,
+              logoUrl: values.logoUrl,
+              theme: values.theme,
+              orderIndex: brands.reduce((m, b) => Math.max(m, b.orderIndex), -1) + 1,
+              createdAtMs: stamp,
+              updatedAtMs: stamp,
+            };
+            const next = [...brands, newBrand];
+            setBrands(next);
+            saveLocalBrands(next);
+          }
+        }
+        setBrandModalState({ open: false, mode: 'create', brand: null });
+      } finally {
+        setBusySaving(false);
+      }
+    },
+    [brandModalState, isCloud, authUser, brands]
+  );
+
+  const handleConfirmDeleteBrand = useCallback(
+    async (brand: CadenceBrand) => {
+      setBusySaving(true);
+      setNotice(null);
+      try {
+        if (isCloud && authUser) {
+          await deleteCloudBrand(authUser.uid, brand.brandId);
+        } else {
+          const nextBrands = brands.filter((b) => b.brandId !== brand.brandId);
+          const nextReels = localReels.filter((r) => r.brandId !== brand.brandId);
+          setBrands(nextBrands);
+          setLocalReels(nextReels);
+          saveLocalBrands(nextBrands);
+          saveLocalReels(nextReels);
+        }
+        if (activeBrandId === brand.brandId) setActiveBrandId(null);
+        setBrandToDelete(null);
+      } catch {
+        setNotice('Could not delete brand. Please try again.');
+      } finally {
+        setBusySaving(false);
+      }
+    },
+    [isCloud, authUser, brands, localReels, activeBrandId]
+  );
+
+  const handleSeedCloudBrands = useCallback(async () => {
+    if (!authUser) return;
+    setSeedingCloud(true);
+    setNotice(null);
+    try {
+      await seedPresetBrandsCloud(authUser.uid);
+    } catch {
+      setNotice('Could not load preset brands. Please try again.');
+    } finally {
+      setSeedingCloud(false);
+    }
+  }, [authUser]);
+
+  const handleAddReel = useCallback(
+    async (title: string, dateStr: string) => {
+      if (!activeBrand) return;
+      setBusySaving(true);
+      try {
+        if (isCloud && authUser) {
+          await createCloudReel(authUser.uid, activeBrand.brandId, title, dateStr);
+        } else {
+          const stamp = Date.now();
+          const newReel: CadenceReel = {
+            reelId: generateCadenceId('reel'),
+            brandId: activeBrand.brandId,
+            ownerId: 'local',
+            title,
+            date: dateStr,
+            monthKey: dateStr.slice(0, 7),
+            stage: 'Planned',
+            createdAtMs: stamp,
+            updatedAtMs: stamp,
+          };
+          const next = [...localReels, newReel];
+          setLocalReels(next);
+          saveLocalReels(next);
+        }
+        setSelectedDate(dateStr);
+        setAddReelDate(null);
+      } finally {
+        setBusySaving(false);
+      }
+    },
+    [activeBrand, isCloud, authUser, localReels]
+  );
+
+  const handleSaveReelEdit = useCallback(
+    async (reel: CadenceReel, updates: { title: string; stage: ReelStage }) => {
+      setBusySaving(true);
+      try {
+        if (isCloud && authUser) {
+          await updateCloudReel(reel.brandId, reel.reelId, updates);
+        } else {
+          const next = localReels.map((r) =>
+            r.reelId === reel.reelId
+              ? { ...r, title: updates.title, stage: updates.stage, updatedAtMs: Date.now() }
+              : r
+          );
+          setLocalReels(next);
+          saveLocalReels(next);
+        }
+        setEditingReel(null);
+      } finally {
+        setBusySaving(false);
+      }
+    },
+    [isCloud, authUser, localReels]
+  );
+
+  const handleDeleteReel = useCallback(
+    async (reel: CadenceReel) => {
+      setBusySaving(true);
+      try {
+        if (isCloud && authUser) {
+          await deleteCloudReel(reel.brandId, reel.reelId);
+        } else {
+          const next = localReels.filter((r) => r.reelId !== reel.reelId);
+          setLocalReels(next);
+          saveLocalReels(next);
+        }
+        setEditingReel(null);
+      } finally {
+        setBusySaving(false);
+      }
+    },
+    [isCloud, authUser, localReels]
+  );
+
+  const handleOpenBrand = (brandId: string) => {
+    setOpenMenuBrandId(null);
+    setStageFilter('All');
+    setActiveBrandId(brandId);
+  };
+
+  const handleShiftMonth = (delta: number) => {
+    const next = shiftMonth(viewYear, viewMonth, delta);
+    setViewYear(next.year);
+    setViewMonth(next.month);
+    const today = getTodayStr();
+    const targetMonthKey = getMonthKey(next.year, next.month);
+    if (today.startsWith(targetMonthKey)) {
+      setSelectedDate(today);
+    } else {
+      setSelectedDate(`${targetMonthKey}-01`);
+    }
+  };
+
+  const handleJumpToday = () => {
+    const today = new Date();
+    setViewYear(today.getFullYear());
+    setViewMonth(today.getMonth());
+    setSelectedDate(getTodayStr());
+  };
+
+  const handleHeaderAddReel = () => {
+    const today = getTodayStr();
+    const defaultDate = today.startsWith(currentMonthKey) ? today : `${currentMonthKey}-01`;
+    setAddReelDate(selectedDate.startsWith(currentMonthKey) ? selectedDate : defaultDate);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8F9F8] font-['DM_Sans',system-ui,sans-serif] text-[#1F2421]">
+      {/* Minimal calm top header */}
+      <header className="sticky top-0 z-30 border-b border-[#E2E6E2] bg-[#F8F9F8]/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center">
+            {activeBrand ? (
+              <button
+                type="button"
+                onClick={() => setActiveBrandId(null)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[14px] font-medium text-[#37403A] transition-colors duration-150 hover:bg-[#ECEFED] hover:text-[#1F2421]"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Brands</span>
+              </button>
+            ) : (
+              <span className="font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[18px] font-semibold tracking-[-0.02em] text-[#1F2421]">
+                Cadence
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            {isCloud ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#525B55] transition-colors duration-150 hover:bg-[#ECEFED] hover:text-[#1F2421]"
+              >
+                Sign out
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSignIn}
+                className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#525B55] transition-colors duration-150 hover:bg-[#ECEFED] hover:text-[#1F2421]"
+              >
+                Sign in
+              </button>
+            )}
+
+            {activeBrand && (
+              <button
+                type="button"
+                onClick={handleHeaderAddReel}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1F2421] px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Reel</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {notice && (
+        <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6 lg:px-8">
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-4 rounded-lg border border-[#EBD3D7] bg-[#F9F1F2] px-4 py-2.5 text-[13px] text-[#7F3844]"
+          >
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="shrink-0 font-medium underline underline-offset-2"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main>
+        {activeBrand ? (
+          <BrandCalendarView
+            brand={activeBrand}
+            reels={visibleBrandReels}
+            loadingReels={loadingReels}
+            viewYear={viewYear}
+            viewMonth={viewMonth}
+            selectedDate={selectedDate}
+            stageFilter={stageFilter}
+            onChangeStageFilter={setStageFilter}
+            onSelectDate={setSelectedDate}
+            onShiftMonth={handleShiftMonth}
+            onJumpToday={handleJumpToday}
+            onEditBrand={() =>
+              setBrandModalState({ open: true, mode: 'edit', brand: activeBrand })
+            }
+            onAddReelForDate={(dateStr) => setAddReelDate(dateStr)}
+            onEditReel={(reel) => setEditingReel(reel)}
+          />
+        ) : (
+          <section className="mx-auto w-full max-w-[1280px] px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+            {loadingBrands ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-[112px] animate-pulse rounded-xl border border-[#E2E6E2] bg-white/70"
+                  />
+                ))}
+              </div>
+            ) : isCloud && brands.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#D3D9D4] bg-white px-6 py-16 text-center">
+                <h1 className="font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[18px] font-semibold text-[#1F2421]">
+                  No brands yet
+                </h1>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleSeedCloudBrands}
+                    disabled={seedingCloud}
+                    className="rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60"
+                  >
+                    {seedingCloud ? 'Loading…' : 'Load my 15 brands'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBrandModalState({ open: true, mode: 'create', brand: null })
+                    }
+                    className="rounded-lg border border-[#E2E6E2] bg-white px-4 py-2 text-[13px] font-medium text-[#37403A] transition-colors duration-150 hover:bg-[#F3F5F3]"
+                  >
+                    Add brand
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                ref={menuContainerRef}
+                className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+              >
+                {brands.map((brand) => {
+                  const palette = getCadenceTheme(brand.theme);
+                  const monthCount = isCloud
+                    ? (cloudMonthCounts.get(brand.brandId) ?? 0)
+                    : (localMonthCounts.get(brand.brandId) ?? 0);
+                  const menuOpen = openMenuBrandId === brand.brandId;
+
+                  return (
+                    <div
+                      key={brand.brandId}
+                      className="group relative rounded-xl border transition-transform duration-150 ease-out hover:-translate-y-0.5"
+                      style={{
+                        backgroundColor: palette.bg,
+                        borderColor: palette.border,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenBrand(brand.brandId)}
+                        className="flex h-full w-full flex-col items-start justify-between gap-4 rounded-xl p-5 pr-11 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1F2421]/30"
+                      >
+                        <BrandLogo
+                          name={brand.name}
+                          logoUrl={brand.logoUrl}
+                          theme={brand.theme}
+                          size="md"
+                        />
+                        <div className="min-w-0 w-full">
+                          <h2 className="truncate font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[16px] font-semibold tracking-[-0.015em] text-[#1F2421]">
+                            {brand.name}
+                          </h2>
+                          <p className="mt-1 text-[13px] text-[#525B55] tabular-nums">
+                            {formatReelCountLabel(monthCount)}
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Subtle top-right overflow menu */}
+                      <button
+                        type="button"
+                        aria-label={`Actions for ${brand.name}`}
+                        aria-expanded={menuOpen}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuBrandId((prev) =>
+                            prev === brand.brandId ? null : brand.brandId
+                          );
+                        }}
+                        className={`absolute right-2.5 top-2.5 rounded-md p-1.5 text-[#525B55] transition-opacity duration-150 hover:bg-white/70 hover:text-[#1F2421] focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1F2421]/30 ${
+                          menuOpen
+                            ? 'opacity-100'
+                            : 'opacity-100 md:opacity-0 md:group-hover:opacity-100'
+                        }`}
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
+
+                      {menuOpen && (
+                        <div
+                          role="menu"
+                          className="absolute right-2.5 top-10 z-20 min-w-[140px] rounded-lg border border-[#E2E6E2] bg-white py-1 shadow-sm"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuBrandId(null);
+                              setBrandModalState({ open: true, mode: 'edit', brand });
+                            }}
+                            className="flex w-full items-center px-3.5 py-2 text-left text-[13px] font-medium text-[#1F2421] transition-colors duration-150 hover:bg-[#F3F5F3]"
+                          >
+                            Edit brand
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuBrandId(null);
+                              setBrandToDelete(brand);
+                            }}
+                            className="flex w-full items-center px-3.5 py-2 text-left text-[13px] font-medium text-[#A35864] transition-colors duration-150 hover:bg-[#F9F1F2]"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Dashed Add Brand card */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBrandModalState({ open: true, mode: 'create', brand: null })
+                  }
+                  className="flex min-h-[132px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#CCD3CD] bg-transparent p-5 text-[14px] font-medium text-[#525B55] transition-colors duration-150 hover:border-[#9BA59D] hover:bg-white/70 hover:text-[#1F2421] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1F2421]/30"
+                >
+                  <Plus className="h-5 w-5" />
+                  <span>Add brand</span>
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+      </main>
+
+      {/* Modals */}
+      <BrandModal
+        open={brandModalState.open}
+        mode={brandModalState.mode}
+        initialBrand={brandModalState.brand}
+        saving={busySaving}
+        onClose={() => setBrandModalState({ open: false, mode: 'create', brand: null })}
+        onSubmit={handleSaveBrand}
+      />
+
+      <DeleteBrandModal
+        brand={brandToDelete}
+        deleting={busySaving}
+        onClose={() => setBrandToDelete(null)}
+        onConfirm={handleConfirmDeleteBrand}
+      />
+
+      <AddReelModal
+        dateStr={addReelDate}
+        saving={busySaving}
+        onClose={() => setAddReelDate(null)}
+        onSubmit={handleAddReel}
+      />
+
+      <EditReelModal
+        reel={editingReel}
+        saving={busySaving}
+        onClose={() => setEditingReel(null)}
+        onSave={handleSaveReelEdit}
+        onDelete={handleDeleteReel}
+      />
+    </div>
+  );
+}
+
+export default function CadenceApp() {
+  return (
+    <ErrorBoundary>
+      <CadenceShell />
+    </ErrorBoundary>
+  );
+}

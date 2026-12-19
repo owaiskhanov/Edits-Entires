@@ -268,6 +268,123 @@
         "note",
         "createdAt"
       ]
+    },
+    "CadenceBrand": {
+      "title": "Cadence Brand",
+      "description": "Owner-isolated brand card in the Cadence /cc content calendar.",
+      "type": "object",
+      "properties": {
+        "brandId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique brand document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the brand owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Brand display name."
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^(|https?://.+)$",
+          "description": "Optional http(s) logo image URL."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["sage", "sky", "lavender", "blush", "apricot", "seafoam", "ochre", "slate"],
+          "description": "Calm pastel theme palette ID."
+        },
+        "orderIndex": {
+          "type": "number",
+          "description": "Display ordering index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["brandId", "ownerId", "name", "logoUrl", "theme", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "CadenceReel": {
+      "title": "Cadence Reel",
+      "description": "Scheduled Reel entry inside a Cadence brand subcollection.",
+      "type": "object",
+      "properties": {
+        "reelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique Reel document ID."
+        },
+        "brandId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent brand document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Name of the Reel."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Scheduled date (YYYY-MM-DD)."
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Month key matching date (YYYY-MM)."
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["Planned", "Filmed", "Posted"],
+          "description": "Universal content production stage."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["reelId", "brandId", "ownerId", "title", "date", "monthKey", "stage", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -282,6 +399,14 @@
     "/payrollBatches/{batchId}": {
       "schema": { "$ref": "#/entities/PayrollBatch" },
       "description": "Admin-only audit log of exported payroll CSV reports and payout runs."
+    },
+    "/brands/{brandId}": {
+      "schema": { "$ref": "#/entities/CadenceBrand" },
+      "description": "Owner-isolated brand cards for the Cadence /cc Reel content calendar."
+    },
+    "/brands/{brandId}/reels/{reelId}": {
+      "schema": { "$ref": "#/entities/CadenceReel" },
+      "description": "Owner-isolated scheduled Reel entries nested under each Cadence brand."
     }
   }
 }

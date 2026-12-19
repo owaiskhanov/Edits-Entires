@@ -226,5 +226,122 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if false;
     }
+
+    // --- Cadence (/cc) Helpers ---
+    function isValidCadenceBrand(data) {
+      return data.keys().hasAll([
+          'brandId', 'ownerId', 'name', 'logoUrl', 'theme', 'orderIndex', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'brandId', 'ownerId', 'name', 'logoUrl', 'theme', 'orderIndex', 'createdAt', 'updatedAt'
+        ])
+        && data.brandId is string && isValidId(data.brandId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.logoUrl is string && data.logoUrl.size() <= 500
+        && (data.logoUrl == '' || (data.logoUrl.size() >= 8 && data.logoUrl.matches('^https?://.+')))
+        && data.theme in ['sage', 'sky', 'lavender', 'blush', 'apricot', 'seafoam', 'ochre', 'slate']
+        && data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCadenceReel(data) {
+      return data.keys().hasAll([
+          'reelId', 'brandId', 'ownerId', 'title', 'date', 'monthKey', 'stage', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reelId', 'brandId', 'ownerId', 'title', 'date', 'monthKey', 'stage', 'createdAt', 'updatedAt'
+        ])
+        && data.reelId is string && isValidId(data.reelId)
+        && data.brandId is string && isValidId(data.brandId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.date is string && data.date.size() == 10
+        && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.monthKey is string && data.monthKey.size() == 7
+        && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$')
+        && data.monthKey == data.date.split('-')[0] + '-' + data.date.split('-')[1]
+        && data.stage in ['Planned', 'Filmed', 'Posted']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function ownsParentBrand(brandId) {
+      return isValidId(brandId)
+        && exists(/databases/$(database)/documents/brands/$(brandId))
+        && get(/databases/$(database)/documents/brands/$(brandId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- /brands/{brandId} (Cadence Owner-Isolated) ---
+    match /brands/{brandId} {
+      allow get: if isVerifiedUser() && isValidId(brandId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isVerifiedUser()
+        && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(brandId)
+        && isValidCadenceBrand(incoming())
+        && incoming().brandId == brandId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(brandId)
+        && isValidCadenceBrand(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().brandId == existing().brandId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'logoUrl', 'theme', 'orderIndex', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(brandId)
+        && existing().ownerId == request.auth.uid;
+
+      // --- /brands/{brandId}/reels/{reelId} (Master Gate via parent brand) ---
+      match /reels/{reelId} {
+        allow get: if isVerifiedUser() && isValidId(reelId)
+          && ownsParentBrand(brandId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isVerifiedUser()
+          && ownsParentBrand(brandId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(reelId)
+          && ownsParentBrand(brandId)
+          && isValidCadenceReel(incoming())
+          && incoming().reelId == reelId
+          && incoming().brandId == brandId
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(reelId)
+          && ownsParentBrand(brandId)
+          && isValidCadenceReel(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().reelId == existing().reelId
+          && incoming().brandId == existing().brandId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'date', 'monthKey', 'stage', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() && isValidId(reelId)
+          && ownsParentBrand(brandId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
   }
 }

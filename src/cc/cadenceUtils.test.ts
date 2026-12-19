@@ -1,0 +1,133 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildCalendarMonthGrid,
+  buildPresetBrands,
+  computeStageCounts,
+  countBrandReelsForMonth,
+  filterReelsByStage,
+  formatReadableDate,
+  formatReelCountLabel,
+  getCadenceTheme,
+  groupReelsByDate,
+  isCadencePath,
+  isValidLogoUrl,
+  shiftMonth,
+  validateBrandForm,
+  validateReelTitle,
+} from './cadenceUtils';
+import { CADENCE_THEMES, PRESET_BRANDS, type CadenceReel } from './types';
+
+test('PRESET_BRANDS has all 15 exact brands mapped to valid themes', () => {
+  assert.equal(PRESET_BRANDS.length, 15);
+  assert.equal(PRESET_BRANDS[0].name, 'Skin Vibes');
+  assert.equal(PRESET_BRANDS[0].theme, 'blush');
+  assert.equal(PRESET_BRANDS[14].name, 'Dr Anju');
+  assert.equal(PRESET_BRANDS[14].theme, 'seafoam');
+  const built = buildPresetBrands();
+  assert.equal(built.length, 15);
+  assert.equal(CADENCE_THEMES.length, 8);
+  assert.equal(getCadenceTheme('ochre').accent, '#8E7524');
+});
+
+test('formatReelCountLabel handles singular and plural counts cleanly', () => {
+  assert.equal(formatReelCountLabel(0), '0 reels this month');
+  assert.equal(formatReelCountLabel(1), '1 reel this month');
+  assert.equal(formatReelCountLabel(4), '4 reels this month');
+});
+
+test('buildCalendarMonthGrid builds full 7-column weeks and highlights today', () => {
+  const grid = buildCalendarMonthGrid(2026, 11, '2026-12-19'); // Dec 2026
+  assert.equal(grid.length % 7, 0);
+  const inMonth = grid.filter((c) => c.inCurrentMonth);
+  assert.equal(inMonth.length, 31);
+  const todayCell = grid.find((c) => c.isToday);
+  assert.equal(todayCell?.dateStr, '2026-12-19');
+  assert.equal(formatReadableDate('2026-12-19'), 'Sat, December 19');
+  assert.deepEqual(shiftMonth(2026, 11, 1), { year: 2027, month: 0 });
+  assert.deepEqual(shiftMonth(2026, 0, -1), { year: 2025, month: 11 });
+});
+
+test('validateBrandForm and isValidLogoUrl accept blank or http(s) URLs and reject invalid ones', () => {
+  assert.equal(isValidLogoUrl(''), true);
+  assert.equal(isValidLogoUrl('https://cdn.example.com/logo.png'), true);
+  assert.equal(isValidLogoUrl('javascript:alert(1)'), false);
+  assert.equal(isValidLogoUrl('ftp://example.com/logo.png'), false);
+
+  const bad = validateBrandForm({ name: '   ', logoUrl: 'not-a-url', theme: 'sky' });
+  assert.equal(bad.valid, false);
+  assert.ok(bad.errors.name);
+  assert.ok(bad.errors.logoUrl);
+
+  const ok = validateBrandForm({ name: '  Skin Vibes  ', logoUrl: '', theme: 'blush' });
+  assert.equal(ok.valid, true);
+  assert.equal(ok.sanitized?.name, 'Skin Vibes');
+});
+
+test('validateReelTitle rejects empty or oversized titles', () => {
+  assert.equal(validateReelTitle('   ').valid, false);
+  assert.equal(validateReelTitle('a'.repeat(121)).valid, false);
+  assert.deepEqual(validateReelTitle('  Morning Routine Cut  '), {
+    valid: true,
+    title: 'Morning Routine Cut',
+  });
+});
+
+test('stage counts, filtering, grouping by date, and brand month counts work accurately', () => {
+  const reels: CadenceReel[] = [
+    {
+      reelId: 'r1',
+      brandId: 'b1',
+      ownerId: 'u1',
+      title: 'Hook A',
+      date: '2026-12-19',
+      monthKey: '2026-12',
+      stage: 'Planned',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+    {
+      reelId: 'r2',
+      brandId: 'b1',
+      ownerId: 'u1',
+      title: 'Hook B',
+      date: '2026-12-19',
+      monthKey: '2026-12',
+      stage: 'Posted',
+      createdAtMs: 2,
+      updatedAtMs: 2,
+    },
+    {
+      reelId: 'r3',
+      brandId: 'b2',
+      ownerId: 'u1',
+      title: 'Teaser',
+      date: '2026-12-20',
+      monthKey: '2026-12',
+      stage: 'Filmed',
+      createdAtMs: 3,
+      updatedAtMs: 3,
+    },
+  ];
+
+  assert.deepEqual(computeStageCounts(reels), {
+    All: 3,
+    Planned: 1,
+    Filmed: 1,
+    Posted: 1,
+  });
+  assert.equal(filterReelsByStage(reels, 'Filmed').length, 1);
+  assert.equal(groupReelsByDate(reels).get('2026-12-19')?.length, 2);
+  const perBrand = countBrandReelsForMonth(reels, '2026-12');
+  assert.equal(perBrand.get('b1'), 2);
+  assert.equal(perBrand.get('b2'), 1);
+});
+
+test('isCadencePath matches /cc cleanly', () => {
+  assert.equal(isCadencePath('/cc'), true);
+  assert.equal(isCadencePath('/cc/'), true);
+  assert.equal(isCadencePath('/CC'), true);
+  assert.equal(isCadencePath('/cc/brand/1'), true);
+  assert.equal(isCadencePath('/'), false);
+  assert.equal(isCadencePath('/cca'), false);
+});

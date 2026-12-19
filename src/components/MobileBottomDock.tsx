@@ -21,15 +21,17 @@ export function MobileBottomDock({
 }: MobileBottomDockProps) {
   return (
     <>
-      {/* Floating New Entry Icon Button (Mobile Only) */}
-      <button
-        type="button"
-        onClick={onNewEntry}
-        aria-label="Add new video entry"
-        className="fixed right-4 bottom-[4.75rem] z-40 w-13 h-13 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-95 text-white shadow-lg flex items-center justify-center transition-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] md:hidden no-print"
-      >
-        <Plus className="w-6 h-6" strokeWidth={2.25} aria-hidden="true" />
-      </button>
+      {/* Floating New Entry Icon Button (Mobile Admin Only) */}
+      {isAdminView && (
+        <button
+          type="button"
+          onClick={onNewEntry}
+          aria-label="Add new video entry"
+          className="fixed right-4 bottom-[4.75rem] z-40 w-13 h-13 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-95 text-white shadow-lg flex items-center justify-center transition-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] md:hidden no-print"
+        >
+          <Plus className="w-6 h-6" strokeWidth={2.25} aria-hidden="true" />
+        </button>
+      )}
 
       {/* Bottom Navigation Dock (Mobile Only, 56px height) */}
       <nav

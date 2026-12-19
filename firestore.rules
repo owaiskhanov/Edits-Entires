@@ -168,11 +168,10 @@ service cloud.firestore {
       allow list: if isVerifiedUser()
         && (isAdmin() || resource.data.editorUid == request.auth.uid);
 
-      allow create: if isVerifiedUser()
+      allow create: if isAdmin()
         && isValidId(submissionId)
         && isValidVideoSubmission(incoming())
         && incoming().submissionId == submissionId
-        && (incoming().editorUid == request.auth.uid || isAdmin())
         && incoming().status == 'Pending'
         && incoming().payrollStatus == 'Unpaid'
         && incoming().paidDate == ''
@@ -182,34 +181,20 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/users/$(incoming().editorUid));
 
-      allow update: if isVerifiedUser()
+      allow update: if isAdmin()
         && isValidId(submissionId)
         && isValidVideoSubmission(incoming())
         && incoming().submissionId == existing().submissionId
         && incoming().editorUid == existing().editorUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (
-          // Tier 1: Admin can review, approve, request changes, revert, edit, or mark paid
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'adminNote', 'approvedByUid', 'payrollStatus', 'paidDate',
-            'title', 'clientOrBrand', 'format', 'videoUrl', 'durationSec',
-            'deliveredDate', 'monthKey', 'updatedAt'
-          ]))
-          // Tier 2: Editor can edit/resubmit ONLY when NOT Approved (Terminal State Locking)
-          || (
-            existing().editorUid == request.auth.uid
-            && existing().status != 'Approved'
-            && incoming().status == 'Pending'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'clientOrBrand', 'format', 'videoUrl', 'durationSec',
-              'deliveredDate', 'monthKey', 'editorNote', 'status', 'updatedAt'
-            ])
-          )
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminNote', 'approvedByUid', 'payrollStatus', 'paidDate',
+          'title', 'clientOrBrand', 'format', 'videoUrl', 'durationSec',
+          'deliveredDate', 'monthKey', 'updatedAt'
+        ]);
 
-      allow delete: if isVerifiedUser() && isValidId(submissionId)
-        && (isAdmin() || (existing().editorUid == request.auth.uid && existing().status == 'Pending'));
+      allow delete: if isAdmin() && isValidId(submissionId);
     }
 
     // --- /payrollBatches/{batchId} (Admin Only) ---

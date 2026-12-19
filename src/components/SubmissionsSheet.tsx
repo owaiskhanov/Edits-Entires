@@ -6,9 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
-  Pencil,
   RotateCcw,
-  Trash2,
 } from 'lucide-react';
 import type {
   AdminGroupMode,
@@ -18,8 +16,6 @@ import type {
   VideoSubmission,
 } from '../types/ledger';
 import {
-  canEditorDeleteSubmission,
-  canEditorEditSubmission,
   computeSheetTotals,
   extractDomainLabel,
   formatDuration,
@@ -144,8 +140,6 @@ export function SubmissionsSheet({
   ) =>
     list.map((row, index) => {
       const isSelected = selectedIds.has(row.submissionId);
-      const canEdit = !isAdmin && canEditorEditSubmission(row, currentUid);
-      const canDelete = !isAdmin && canEditorDeleteSubmission(row, currentUid);
       const brandStyle = getBrandStyle(row.clientOrBrand);
       return (
         <tr
@@ -231,8 +225,8 @@ export function SubmissionsSheet({
               <span className="text-[#3E536E]">Unpaid</span>
             )}
           </td>
-          <td className="px-3 py-2.5 text-right whitespace-nowrap">
-            {isAdmin ? (
+          {isAdmin && (
+            <td className="px-3 py-2.5 text-right whitespace-nowrap">
               <div className="inline-flex items-center gap-2.5 justify-end">
                 {row.status !== 'Approved' && onQuickApprove && (
                   <button
@@ -262,35 +256,8 @@ export function SubmissionsSheet({
                   </button>
                 )}
               </div>
-            ) : (
-              <div className="inline-flex items-center gap-2 justify-end">
-                {canEdit && onEditSubmission && (
-                  <button
-                    type="button"
-                    onClick={() => onEditSubmission(row)}
-                    aria-label={`Edit ${row.title}`}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] hover:underline cursor-pointer"
-                  >
-                    <Pencil className="w-3 h-3" aria-hidden="true" />
-                    {row.status === 'Changes Requested' ? 'Resubmit' : 'Edit'}
-                  </button>
-                )}
-                {canDelete && onDeleteSubmission && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteSubmission(row)}
-                    aria-label={`Withdraw ${row.title}`}
-                    className="p-1 text-[#5C728F] hover:text-[#B91C1C] transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
-                {!canEdit && !canDelete && (
-                  <span className="text-xs text-[#8BA0BC]">Locked</span>
-                )}
-              </div>
-            )}
-          </td>
+            </td>
+          )}
         </tr>
       );
     });
@@ -402,9 +369,11 @@ export function SubmissionsSheet({
             onToggle={onToggleSort}
           />
         </th>
-        <th className="px-3 py-2.5 text-xs font-medium text-[#3E536E] text-right whitespace-nowrap w-[150px]">
-          Actions
-        </th>
+        {isAdmin && (
+          <th className="px-3 py-2.5 text-xs font-medium text-[#3E536E] text-right whitespace-nowrap w-[150px]">
+            Actions
+          </th>
+        )}
       </tr>
     );
   };
@@ -422,18 +391,9 @@ export function SubmissionsSheet({
           <p className="text-sm font-medium text-[#0F1E33]">No videos in this view</p>
           <p className="mt-1 text-xs text-[#5C728F]">
             {isAdmin
-              ? 'Adjust your filters or wait for editors to log new entries.'
-              : 'Add your first video entry to start counting edits.'}
+              ? 'Add entries with a link and editor in the Content Calendar, or adjust your filters.'
+              : 'Entries logged for you from the Content Calendar will appear here automatically.'}
           </p>
-          {!isAdmin && onLogFirst && (
-            <button
-              type="button"
-              onClick={onLogFirst}
-              className="mt-4 px-4 py-2 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors cursor-pointer"
-            >
-              Log First Video
-            </button>
-          )}
         </div>
       </div>
     );
@@ -561,9 +521,11 @@ export function SubmissionsSheet({
               <td className="px-3 py-2.5 border-r border-[#DCE6F4] font-mono tabular-nums text-[#3E536E] whitespace-nowrap">
                 {totals.paidApprovedCount}/{totals.approvedCount} paid
               </td>
-              <td className="px-3 py-2.5 text-right text-[#5C728F] font-mono tabular-nums whitespace-nowrap">
-                {totals.unpaidApprovedCount} unpaid
-              </td>
+              {isAdmin && (
+                <td className="px-3 py-2.5 text-right text-[#5C728F] font-mono tabular-nums whitespace-nowrap">
+                  {totals.unpaidApprovedCount} unpaid
+                </td>
+              )}
             </tr>
           </tfoot>
         </table>

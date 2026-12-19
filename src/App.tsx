@@ -5,7 +5,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { Calendar, LogOut, Plus } from 'lucide-react';
+import { Calendar, LogOut } from 'lucide-react';
 import { AdminReviewModal } from './components/AdminReviewModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExportHistorySheet } from './components/ExportHistorySheet';
@@ -601,17 +601,9 @@ function LedgerApp() {
               Export CSV
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingSubmission(null);
-                setSubmissionModalOpen(true);
-              }}
-              className="hidden md:inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              Log Video
-            </button>
+            <span className="hidden md:inline-block text-xs text-[#5C728F] whitespace-nowrap shrink-0">
+              View only
+            </span>
           )}
         </div>
       </header>
@@ -946,15 +938,6 @@ function LedgerApp() {
             onToggleSort={handleToggleSort}
             onToggleSelect={() => {}}
             onToggleSelectAll={() => {}}
-            onEditSubmission={(row) => {
-              setEditingSubmission(row);
-              setSubmissionModalOpen(true);
-            }}
-            onDeleteSubmission={(row) => void handleDeleteSubmission(row.submissionId)}
-            onLogFirst={() => {
-              setEditingSubmission(null);
-              setSubmissionModalOpen(true);
-            }}
           />
         ) : (
           <MonthlyCountSheet rows={monthlyEditorRows} />
@@ -996,6 +979,7 @@ function LedgerApp() {
         }}
         onExportCsv={() => void handleExportSummaryCsv()}
         onNewEntry={() => {
+          if (!isAdminView) return;
           setEditingSubmission(null);
           setSubmissionModalOpen(true);
         }}

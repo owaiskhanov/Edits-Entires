@@ -208,6 +208,131 @@ export function isValidEntryLink(rawUrl: string): boolean {
   }
 }
 
+export type MediaEmbedProvider = 'instagram' | 'youtube' | 'gdrive' | 'video' | 'link';
+
+export interface MediaEmbedInfo {
+  provider: MediaEmbedProvider;
+  label: string;
+  originalUrl: string;
+  embedUrl: string | null;
+  aspect: 'portrait' | 'landscape' | 'card';
+}
+
+const SAFE_MEDIA_ID_REGEX = /^[A-Za-z0-9_-]{4,80}$/;
+const DIRECT_VIDEO_EXT_REGEX = /\.(mp4|webm|mov|m4v)(\?|#|$)/i;
+
+export function parseMediaEmbed(rawUrl: string): MediaEmbedInfo | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !isValidEntryLink(trimmed)) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const pathParts = parsed.pathname.split('/').filter(Boolean);
+
+  // Instagram: /reel/CODE, /reels/CODE, /p/CODE, /tv/CODE, or /:username/(reel|p|tv)/CODE
+  if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+    const validKinds = new Set(['reel', 'reels', 'p', 'tv']);
+    let kind = '';
+    let code = '';
+    if (pathParts.length >= 2 && validKinds.has(pathParts[0].toLowerCase())) {
+      kind = pathParts[0].toLowerCase();
+      code = pathParts[1];
+    } else if (pathParts.length >= 3 && validKinds.has(pathParts[1].toLowerCase())) {
+      kind = pathParts[1].toLowerCase();
+      code = pathParts[2];
+    }
+    if (kind && SAFE_MEDIA_ID_REGEX.test(code)) {
+      const normalizedKind = kind === 'reels' ? 'reel' : kind;
+      return {
+        provider: 'instagram',
+        label: normalizedKind === 'p' ? 'Instagram Post' : 'Instagram Reel',
+        originalUrl: parsed.toString(),
+        embedUrl: `https://www.instagram.com/${normalizedKind}/${code}/embed/`,
+        aspect: 'portrait',
+      };
+    }
+    return {
+      provider: 'link',
+      label: 'Instagram Link',
+      originalUrl: parsed.toString(),
+      embedUrl: null,
+      aspect: 'card',
+    };
+  }
+
+  // YouTube & YouTube Shorts
+  if (host === 'youtu.be' && pathParts[0] && SAFE_MEDIA_ID_REGEX.test(pathParts[0])) {
+    return {
+      provider: 'youtube',
+      label: 'YouTube',
+      originalUrl: parsed.toString(),
+      embedUrl: `https://www.youtube.com/embed/${pathParts[0]}`,
+      aspect: 'landscape',
+    };
+  }
+  if (host === 'youtube.com' || host === 'm.youtube.com' || host.endsWith('.youtube.com')) {
+    let ytId = '';
+    let isShort = false;
+    if (pathParts[0] === 'shorts' && pathParts[1]) {
+      ytId = pathParts[1];
+      isShort = true;
+    } else if (pathParts[0] === 'embed' && pathParts[1]) {
+      ytId = pathParts[1];
+    } else {
+      ytId = parsed.searchParams.get('v') ?? '';
+    }
+    if (SAFE_MEDIA_ID_REGEX.test(ytId)) {
+      return {
+        provider: 'youtube',
+        label: isShort ? 'YouTube Short' : 'YouTube',
+        originalUrl: parsed.toString(),
+        embedUrl: `https://www.youtube.com/embed/${ytId}`,
+        aspect: isShort ? 'portrait' : 'landscape',
+      };
+    }
+  }
+
+  // Google Drive video preview
+  if (host === 'drive.google.com') {
+    const fileIdx = pathParts.indexOf('d');
+    const fileId = fileIdx >= 0 ? pathParts[fileIdx + 1] ?? '' : '';
+    if (fileId && SAFE_MEDIA_ID_REGEX.test(fileId)) {
+      return {
+        provider: 'gdrive',
+        label: 'Google Drive',
+        originalUrl: parsed.toString(),
+        embedUrl: `https://drive.google.com/file/d/${fileId}/preview`,
+        aspect: 'landscape',
+      };
+    }
+  }
+
+  // Direct video file URL
+  if (DIRECT_VIDEO_EXT_REGEX.test(parsed.pathname)) {
+    return {
+      provider: 'video',
+      label: 'Video',
+      originalUrl: parsed.toString(),
+      embedUrl: parsed.toString(),
+      aspect: 'landscape',
+    };
+  }
+
+  return {
+    provider: 'link',
+    label: host || 'External Link',
+    originalUrl: parsed.toString(),
+    embedUrl: null,
+    aspect: 'card',
+  };
+}
+
 export function validateReelTitle(rawTitle: string): {
   valid: boolean;
   error?: string;

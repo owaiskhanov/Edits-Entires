@@ -18,6 +18,7 @@ import {
   isValidEntryLink,
   isValidLogoUrl,
   mergeEditorOptions,
+  parseMediaEmbed,
   shiftMonth,
   shouldSyncEntryToLedger,
   validateBrandForm,
@@ -312,5 +313,34 @@ test('findMatchingRegisteredEditor matches name or email case-insensitively and 
     'Fallback message'
   );
 });
+
+test('parseMediaEmbed parses Instagram, YouTube Shorts, Google Drive, direct video, and rejects unsafe URLs', () => {
+  const igReel = parseMediaEmbed('https://www.instagram.com/reel/C9xYz123AbC/?igsh=abc');
+  assert.equal(igReel?.provider, 'instagram');
+  assert.equal(igReel?.embedUrl, 'https://www.instagram.com/reel/C9xYz123AbC/embed/');
+
+  const igProfileReel = parseMediaEmbed('https://instagram.com/skinvibes/reels/D123_abc/');
+  assert.equal(igProfileReel?.provider, 'instagram');
+  assert.equal(igProfileReel?.embedUrl, 'https://www.instagram.com/reel/D123_abc/embed/');
+
+  const igPost = parseMediaEmbed('https://www.instagram.com/p/AbCdEf12345/');
+  assert.equal(igPost?.label, 'Instagram Post');
+  assert.equal(igPost?.embedUrl, 'https://www.instagram.com/p/AbCdEf12345/embed/');
+
+  const ytShort = parseMediaEmbed('https://youtube.com/shorts/dQw4w9WgXcQ');
+  assert.equal(ytShort?.provider, 'youtube');
+  assert.equal(ytShort?.embedUrl, 'https://www.youtube.com/embed/dQw4w9WgXcQ');
+
+  const gdrive = parseMediaEmbed('https://drive.google.com/file/d/1aBcDeFgHiJkLmN/view?usp=sharing');
+  assert.equal(gdrive?.provider, 'gdrive');
+  assert.equal(gdrive?.embedUrl, 'https://drive.google.com/file/d/1aBcDeFgHiJkLmN/preview');
+
+  const direct = parseMediaEmbed('https://cdn.example.com/reel-cut.mp4');
+  assert.equal(direct?.provider, 'video');
+
+  assert.equal(parseMediaEmbed('javascript:alert(1)'), null);
+  assert.equal(parseMediaEmbed(''), null);
+});
+
 
 

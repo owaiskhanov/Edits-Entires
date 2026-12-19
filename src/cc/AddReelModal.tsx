@@ -5,9 +5,11 @@ import {
   findMatchingRegisteredEditor,
   formatReadableSyncError,
   getTodayStr,
+  isValidEntryLink,
   mergeEditorOptions,
   validateReelForm,
 } from './cadenceUtils';
+import { LinkMiniPlayer } from './LinkMiniPlayer';
 import {
   CONTENT_TYPES,
   type CadenceReelFormInput,
@@ -259,7 +261,7 @@ export function AddReelModal({
                 setLink(e.target.value);
                 if (errors.link) setErrors((prev) => ({ ...prev, link: undefined }));
               }}
-              placeholder="https://drive.google.com/..."
+              placeholder="https://www.instagram.com/reel/..."
               className="min-h-[42px] w-full rounded-lg border border-[#D4DAD5] bg-white px-3.5 py-2 text-[14px] text-[#1F2421] placeholder:text-[#8E9690] focus:border-[#4A7859] focus:outline-none"
             />
             {errors.link && (
@@ -356,6 +358,8 @@ export function AddReelModal({
               </p>
             )}
           </div>
+
+          {Boolean(link.trim() && isValidEntryLink(link)) && <LinkMiniPlayer url={link} />}
 
           {errors.general && (
             <p

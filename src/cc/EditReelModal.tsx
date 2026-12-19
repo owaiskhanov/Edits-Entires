@@ -8,6 +8,7 @@ import {
   mergeEditorOptions,
   validateReelForm,
 } from './cadenceUtils';
+import { LinkMiniPlayer } from './LinkMiniPlayer';
 import {
   CONTENT_TYPES,
   REEL_STAGE_STYLES,
@@ -325,7 +326,7 @@ export function EditReelModal({
                 setLink(e.target.value);
                 if (errors.link) setErrors((prev) => ({ ...prev, link: undefined }));
               }}
-              placeholder="https://drive.google.com/..."
+              placeholder="https://www.instagram.com/reel/..."
               className="min-h-[42px] w-full rounded-lg border border-[#D4DAD5] bg-white px-3.5 py-2 text-[14px] text-[#1F2421] placeholder:text-[#8E9690] focus:border-[#4A7859] focus:outline-none"
             />
             {errors.link && (
@@ -475,6 +476,8 @@ export function EditReelModal({
             </div>
           </div>
 
+          {canOpenLink && <LinkMiniPlayer url={link} />}
+
           {errors.general && (
             <p
               className="rounded-lg border border-[#EBD3D7] bg-[#F9F1F2] px-3 py-2 text-[13px] text-[#7F3844]"
@@ -484,7 +487,7 @@ export function EditReelModal({
             </p>
           )}
 
-          <div className="flex items-center justify-between gap-3 border-t border-[#ECEFEC] pt-4">
+          <div className="sticky -bottom-6 -mx-6 flex items-center justify-between gap-3 border-t border-[#ECEFEC] bg-white px-6 py-4">
             <button
               type="button"
               onClick={handleDeleteClick}

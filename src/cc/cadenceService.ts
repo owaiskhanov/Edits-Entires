@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -559,6 +560,57 @@ export async function updateLedgerSubmissionFromCalendar(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
+}
+
+export async function upsertLedgerSubmissionFromCalendar(params: {
+  existingSubmissionId?: string;
+  brandName: string;
+  editorUid: string;
+  editorName: string;
+  contentType: CadenceReelFormInput['contentType'];
+  title: string;
+  link: string;
+  date: string;
+}): Promise<{ submissionId: string; action: 'created' | 'updated' | 'recreated' }> {
+  const existingId = params.existingSubmissionId?.trim() || '';
+  if (existingId) {
+    const existingSnap = await getDoc(doc(db, 'submissions', existingId));
+    if (existingSnap.exists()) {
+      await updateLedgerSubmissionFromCalendar(existingId, {
+        brandName: params.brandName,
+        contentType: params.contentType,
+        title: params.title,
+        link: params.link,
+        date: params.date,
+      });
+      return { submissionId: existingId, action: 'updated' };
+    }
+    // Linked doc was previously deleted/cleared in Ledger: recreate if we have a valid editorUid
+    if (!params.editorUid.trim()) {
+      throw new Error('Select a registered editor to recreate this Ledger entry.');
+    }
+    const newId = await createLedgerSubmissionFromCalendar({
+      brandName: params.brandName,
+      editorUid: params.editorUid,
+      editorName: params.editorName,
+      contentType: params.contentType,
+      title: params.title,
+      link: params.link,
+      date: params.date,
+    });
+    return { submissionId: newId, action: 'recreated' };
+  }
+
+  const createdId = await createLedgerSubmissionFromCalendar({
+    brandName: params.brandName,
+    editorUid: params.editorUid,
+    editorName: params.editorName,
+    contentType: params.contentType,
+    title: params.title,
+    link: params.link,
+    date: params.date,
+  });
+  return { submissionId: createdId, action: 'created' };
 }
 
 export async function createCloudReel(

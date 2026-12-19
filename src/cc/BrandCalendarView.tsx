@@ -40,6 +40,9 @@ interface BrandCalendarViewProps {
   onEditBrand: () => void;
   onAddReelForDate: (dateStr: string) => void;
   onEditReel: (reel: CadenceReel) => void;
+  unsyncedCount?: number;
+  syncingToLedger?: boolean;
+  onSyncUnsynced?: () => void;
 }
 
 function StageMarker({ stage, compact = false }: { stage: ReelStage; compact?: boolean }) {
@@ -77,6 +80,9 @@ export function BrandCalendarView({
   onEditBrand,
   onAddReelForDate,
   onEditReel,
+  unsyncedCount = 0,
+  syncingToLedger = false,
+  onSyncUnsynced,
 }: BrandCalendarViewProps) {
   const palette = getCadenceTheme(brand.theme);
   const todayStr = getTodayStr();
@@ -208,6 +214,17 @@ export function BrandCalendarView({
             </button>
           );
         })}
+
+        {unsyncedCount > 0 && onSyncUnsynced && (
+          <button
+            type="button"
+            onClick={onSyncUnsynced}
+            disabled={syncingToLedger}
+            className="mb-1.5 ml-auto rounded-md border border-[#C1DEC9] bg-[#E7F4EC] px-2.5 py-1 text-[12px] font-medium text-[#1C4D32] transition-colors duration-150 hover:bg-[#DCEFE3] disabled:opacity-60"
+          >
+            {syncingToLedger ? 'Syncing…' : `Sync ${unsyncedCount} to Ledger`}
+          </button>
+        )}
       </div>
 
       {/* Desktop Calendar Grid (md+) */}
@@ -280,6 +297,7 @@ export function BrandCalendarView({
                     const metaParts: string[] = [];
                     if (reel.contentType) metaParts.push(reel.contentType);
                     if (reel.editorName) metaParts.push(reel.editorName);
+                    if (reel.linkedSubmissionId) metaParts.push('Ledger');
                     return (
                       <button
                         key={reel.reelId}
@@ -426,6 +444,7 @@ export function BrandCalendarView({
                 const metaParts: string[] = [];
                 if (reel.contentType) metaParts.push(reel.contentType);
                 if (reel.editorName) metaParts.push(reel.editorName);
+                if (reel.linkedSubmissionId) metaParts.push('Ledger');
                 return (
                   <button
                     key={reel.reelId}

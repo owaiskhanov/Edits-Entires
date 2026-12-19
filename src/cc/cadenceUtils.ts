@@ -288,16 +288,50 @@ export function shouldSyncEntryToLedger(params: {
 }): 'create' | 'update' | 'none' {
   if (!params.isAdmin) return 'none';
   const hasExisting = Boolean(params.existingLinkedSubmissionId?.trim());
-  const validLink = Boolean(params.link.trim() && isValidEntryLink(params.link));
+  const trimmedLink = params.link.trim();
+  const validLinkOrBlank = trimmedLink === '' || isValidEntryLink(trimmedLink);
   const hasRegisteredEditor = Boolean(params.editorUid.trim());
 
   if (hasExisting) {
     return 'update';
   }
-  if (validLink && hasRegisteredEditor) {
+  if (hasRegisteredEditor && validLinkOrBlank) {
     return 'create';
   }
   return 'none';
+}
+
+export function findMatchingRegisteredEditor<
+  T extends { uid: string; displayName: string; email: string }
+>(rawNameOrEmail: string, registeredEditors: readonly T[]): T | null {
+  const needle = rawNameOrEmail.trim().toLowerCase();
+  if (!needle) return null;
+  const exact = registeredEditors.find(
+    (e) =>
+      e.displayName.trim().toLowerCase() === needle ||
+      e.email.trim().toLowerCase() === needle
+  );
+  if (exact) return exact;
+  return null;
+}
+
+export function formatReadableSyncError(err: unknown, fallback = 'Could not save entry.'): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  if (!raw) return fallback;
+  if (raw.includes('permission-denied') || raw.includes('Missing or insufficient permissions')) {
+    return 'Permission denied while syncing to Ledger. Make sure you are signed in as an admin and the selected editor has signed into Stalite Ledger at least once.';
+  }
+  if (raw.includes('not-found')) {
+    return 'Linked Ledger entry was missing. Save again to recreate it.';
+  }
+  if (raw.includes('offline') || raw.includes('unavailable')) {
+    return 'Network unavailable. Check your connection and try again.';
+  }
+  // Avoid dumping serialized JSON diagnostics into the UI modal
+  if (raw.trim().startsWith('{') && raw.includes('"authInfo"')) {
+    return fallback;
+  }
+  return raw;
 }
 
 export function buildLedgerSyncPayload(params: {
@@ -319,11 +353,16 @@ export function buildLedgerSyncPayload(params: {
     params.title.trim().length >= 2
       ? params.title.trim().slice(0, 140)
       : `${params.title.trim()} ${params.contentType}`.slice(0, 140);
+  const cleanedLink = params.link.trim();
+  const safeVideoUrl =
+    cleanedLink && isValidEntryLink(cleanedLink)
+      ? cleanedLink.slice(0, CADENCE_LIMITS.reelLinkMax)
+      : '';
   return {
     title: safeTitle,
     clientOrBrand: safeBrand,
     format: normalizeContentType(params.contentType),
-    videoUrl: params.link.trim().slice(0, CADENCE_LIMITS.reelLinkMax),
+    videoUrl: safeVideoUrl,
     deliveredDate: params.date,
     monthKey: params.date.slice(0, 7),
   };

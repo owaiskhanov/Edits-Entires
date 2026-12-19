@@ -928,6 +928,26 @@ function LedgerApp() {
           </div>
         )}
 
+        {!dataLoading &&
+          monthKey !== 'ALL' &&
+          scopedSubmissions.length > 0 &&
+          visibleRows.length === 0 &&
+          ((isAdminView && adminTab === 'videos') || (!isAdminView && editorTab === 'videos')) && (
+            <div className="mb-3 px-4 py-3 bg-[#EAF2FC] border border-[#C3D4EC] flex flex-wrap items-center justify-between gap-3 text-xs text-[#0F1E33] no-print">
+              <span>
+                No entries in {formatMonthLabel(monthKey)}. You have {scopedSubmissions.length}{' '}
+                {scopedSubmissions.length === 1 ? 'entry' : 'entries'} in other months.
+              </span>
+              <button
+                type="button"
+                onClick={() => setMonthKey('ALL')}
+                className="font-medium text-[#2563EB] hover:underline cursor-pointer"
+              >
+                Show all months
+              </button>
+            </div>
+          )}
+
         {/* Main Worksheet Viewport */}
         {dataLoading ? (
           <div className="bg-white border border-[#DCE6F4] p-6 space-y-3">

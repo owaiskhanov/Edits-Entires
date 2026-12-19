@@ -7,7 +7,9 @@ import {
   computeStageCounts,
   countBrandReelsForMonth,
   filterReelsByStage,
+  findMatchingRegisteredEditor,
   formatReadableDate,
+  formatReadableSyncError,
   formatReelCountLabel,
   getCadenceTheme,
   groupReelsByDate,
@@ -147,6 +149,14 @@ test('shouldSyncEntryToLedger and buildLedgerSyncPayload prevent duplicates and 
       link: '',
       editorUid: 'u1',
     }),
+    'create'
+  );
+  assert.equal(
+    shouldSyncEntryToLedger({
+      isAdmin: true,
+      link: 'not-a-valid-url',
+      editorUid: 'u1',
+    }),
     'none'
   );
   assert.equal(
@@ -283,4 +293,24 @@ test('hasCustomLocalBrands detects logos, renames, theme changes, and added bran
   assert.equal(hasCustomLocalBrands(presets.slice(0, 14)), true);
   assert.equal(hasCustomLocalBrands([]), false);
 });
+
+test('findMatchingRegisteredEditor matches name or email case-insensitively and formatReadableSyncError simplifies JSON errors', () => {
+  const registered = [
+    { uid: 'u1', displayName: 'Aryan Patel', email: 'aryan@example.com' },
+    { uid: 'u2', displayName: 'Rohan', email: 'rohan@example.com' },
+  ];
+  assert.equal(findMatchingRegisteredEditor('  aryan patel ', registered)?.uid, 'u1');
+  assert.equal(findMatchingRegisteredEditor('ROHAN@EXAMPLE.COM', registered)?.uid, 'u2');
+  assert.equal(findMatchingRegisteredEditor('Unknown', registered), null);
+
+  assert.equal(
+    formatReadableSyncError(new Error('{"error":"Missing or insufficient permissions.","authInfo":{}}')),
+    'Permission denied while syncing to Ledger. Make sure you are signed in as an admin and the selected editor has signed into Stalite Ledger at least once.'
+  );
+  assert.equal(
+    formatReadableSyncError(new Error('{"error":"weird","authInfo":{}}'), 'Fallback message'),
+    'Fallback message'
+  );
+});
+
 

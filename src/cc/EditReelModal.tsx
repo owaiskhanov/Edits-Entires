@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, ExternalLink, Plus, X } from 'lucide-react';
 import {
   CADENCE_LIMITS,
+  findMatchingRegisteredEditor,
+  formatReadableSyncError,
   isValidEntryLink,
   mergeEditorOptions,
   validateReelForm,
@@ -71,7 +73,8 @@ export function EditReelModal({
     if (reel.editorUid) {
       setEditorChoice(`uid:${reel.editorUid}`);
     } else if (reel.editorName) {
-      setEditorChoice(`manual:${reel.editorName}`);
+      const matched = findMatchingRegisteredEditor(reel.editorName, registeredEditors);
+      setEditorChoice(matched ? `uid:${matched.uid}` : `manual:${reel.editorName}`);
     } else {
       setEditorChoice('');
     }
@@ -81,7 +84,17 @@ export function EditReelModal({
     setConfirmingDelete(false);
     const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
     return () => window.clearTimeout(timer);
+    // Intentionally initialize only when opening a different reel
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reel]);
+
+  useEffect(() => {
+    if (!reel || !editorChoice.startsWith('manual:')) return;
+    const matched = findMatchingRegisteredEditor(editorChoice.slice(7), registeredEditors);
+    if (matched) {
+      setEditorChoice(`uid:${matched.uid}`);
+    }
+  }, [reel, editorChoice, registeredEditors]);
 
   useEffect(() => {
     if (!reel) return;
@@ -112,21 +125,24 @@ export function EditReelModal({
     ? editorChoice.slice(7)
     : '';
 
+  const matchedManualToRegistered = selectedManualName
+    ? findMatchingRegisteredEditor(selectedManualName, registeredEditors)
+    : null;
+  const resolvedRegistered = selectedRegistered ?? matchedManualToRegistered;
+
   const resolvedEditorName =
-    selectedRegistered?.displayName ??
+    resolvedRegistered?.displayName ??
     (editorChoice.startsWith('uid:') ? reel.editorName : selectedManualName);
-  const resolvedEditorUid = editorChoice.startsWith('uid:')
-    ? editorChoice.slice(4)
-    : '';
+  const resolvedEditorUid = resolvedRegistered?.uid ?? (
+    editorChoice.startsWith('uid:') ? editorChoice.slice(4) : ''
+  );
 
   const canOpenLink = Boolean(link.trim() && isValidEntryLink(link));
 
   function handleConfirmNewEditor() {
     const cleaned = newEditorDraft.trim().slice(0, CADENCE_LIMITS.editorNameMax);
     if (!cleaned) return;
-    const matchedReg = registeredEditors.find(
-      (e) => e.displayName.trim().toLowerCase() === cleaned.toLowerCase()
-    );
+    const matchedReg = findMatchingRegisteredEditor(cleaned, registeredEditors);
     if (matchedReg) {
       setEditorChoice(`uid:${matchedReg.uid}`);
     } else {
@@ -157,7 +173,7 @@ export function EditReelModal({
       await onSave(reel!, { ...check.sanitized, stage });
     } catch (err) {
       setErrors({
-        general: err instanceof Error ? err.message : 'Could not update entry.',
+        general: formatReadableSyncError(err, 'Could not update entry.'),
       });
     }
   }
@@ -171,7 +187,7 @@ export function EditReelModal({
       await onDelete(reel!);
     } catch (err) {
       setErrors({
-        general: err instanceof Error ? err.message : 'Could not delete entry.',
+        general: formatReadableSyncError(err, 'Could not delete entry.'),
       });
       setConfirmingDelete(false);
     }
@@ -355,10 +371,10 @@ export function EditReelModal({
                 >
                   <option value="">Unassigned</option>
                   {registeredEditors.length > 0 && (
-                    <optgroup label="Registered editors">
+                    <optgroup label="Registered editors (syncs to Ledger)">
                       {registeredEditors.map((editor) => (
                         <option key={editor.uid} value={`uid:${editor.uid}`}>
-                          {editor.displayName}
+                          {editor.email ? `${editor.displayName} (${editor.email})` : editor.displayName}
                         </option>
                       ))}
                     </optgroup>
@@ -400,9 +416,19 @@ export function EditReelModal({
                   </div>
                 )}
 
-                {isAdmin && selectedRegistered && canOpenLink && (
+                {isAdmin && resolvedRegistered && (
                   <p className="mt-1.5 text-[12px] text-[#2E7D52]">
-                    Will automatically sync to {selectedRegistered.displayName}&apos;s Ledger as Pending.
+                    Will automatically sync to {resolvedRegistered.displayName}&apos;s Ledger as Pending when saved.
+                  </p>
+                )}
+                {isAdmin && selectedManualName && !resolvedRegistered && (
+                  <p className="mt-1.5 text-[12px] text-[#7F5A20]">
+                    Manual editor: saved on calendar only. Have this editor sign into Stalite Ledger once, then pick their account under Registered editors to sync.
+                  </p>
+                )}
+                {!isAdmin && resolvedEditorName && (
+                  <p className="mt-1.5 text-[12px] text-[#7F5A20]">
+                    Sign in as admin to sync entries to Stalite Ledger.
                   </p>
                 )}
               </>

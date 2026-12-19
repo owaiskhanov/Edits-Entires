@@ -8,10 +8,10 @@ import { AddReelModal } from './AddReelModal';
 import { BrandCalendarView } from './BrandCalendarView';
 import { BrandLogo } from './BrandLogo';
 import { BrandModal } from './BrandModal';
+import { ensureUserProfile } from '../services/firestoreService';
 import {
   createCloudBrand,
   createCloudReel,
-  createLedgerSubmissionFromCalendar,
   deleteAllCloudReels,
   deleteCloudBrand,
   deleteCloudReel,
@@ -29,10 +29,12 @@ import {
   subscribeRegisteredEditors,
   updateCloudBrand,
   updateCloudReel,
-  updateLedgerSubmissionFromCalendar,
+  upsertLedgerSubmissionFromCalendar,
 } from './cadenceService';
 import {
   countBrandReelsForMonth,
+  findMatchingRegisteredEditor,
+  formatReadableSyncError,
   formatReelCountLabel,
   generateCadenceId,
   getCadenceTheme,
@@ -91,6 +93,7 @@ function CadenceShell() {
   const [editingReel, setEditingReel] = useState<CadenceReel | null>(null);
   const [clearEntriesOpen, setClearEntriesOpen] = useState(false);
   const [busySaving, setBusySaving] = useState(false);
+  const [syncingUnsynced, setSyncingUnsynced] = useState(false);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
 
@@ -132,20 +135,30 @@ function CadenceShell() {
     return unsub;
   }, []);
 
-  // Load registered Stalite Ledger editors for verified admins
+  // Load registered Stalite Ledger editors for verified admins and ensure admin profile exists
   useEffect(() => {
-    if (!authReady || !isAdmin) {
+    if (!authReady || !isCloud || !authUser) {
+      setRegisteredEditors([]);
+      return;
+    }
+    void ensureUserProfile(authUser).catch(() => {
+      // Directory error below will surface if permissions fail
+    });
+    if (!isAdmin) {
       setRegisteredEditors([]);
       return;
     }
     const unsub = subscribeRegisteredEditors(
       (list) => setRegisteredEditors(list),
-      () => {
-        // Keep manual dropdown working smoothly if directory read fails
+      (err) => {
+        showToast(
+          'error',
+          formatReadableSyncError(err, 'Unable to load registered editors from Stalite Ledger.')
+        );
       }
     );
     return unsub;
-  }, [authReady, isAdmin]);
+  }, [authReady, isCloud, authUser, isAdmin, showToast]);
 
   // Load brands from Firestore (cloud) or localStorage (local)
   useEffect(() => {
@@ -258,6 +271,22 @@ function CadenceShell() {
     if (isCloud) return activeBrandReels;
     return localReels.filter((r) => r.brandId === activeBrandId);
   }, [activeBrandId, isCloud, activeBrandReels, localReels]);
+
+  const unsyncedEligibleReels = useMemo(() => {
+    if (!isCloud || !isAdmin) return [];
+    return activeBrandReels
+      .map((reel) => {
+        if (reel.linkedSubmissionId) return null;
+        const matched = reel.editorUid
+          ? registeredEditors.find((e) => e.uid === reel.editorUid) ?? null
+          : findMatchingRegisteredEditor(reel.editorName, registeredEditors);
+        if (!matched) return null;
+        return { reel, editor: matched };
+      })
+      .filter(
+        (item): item is { reel: CadenceReel; editor: RegisteredEditorOption } => item !== null
+      );
+  }, [isCloud, isAdmin, activeBrandReels, registeredEditors]);
 
   const savedLocalBrandsForImport = useMemo(() => {
     if (!isCloud || brands.length > 0) return [];
@@ -454,28 +483,50 @@ function CadenceShell() {
       setBusySaving(true);
       try {
         if (isCloud && authUser) {
+          const matchedEditor = values.editorUid
+            ? registeredEditors.find((e) => e.uid === values.editorUid) ?? null
+            : findMatchingRegisteredEditor(values.editorName, registeredEditors);
+          const resolvedValues: CadenceReelFormInput = matchedEditor
+            ? {
+                ...values,
+                editorUid: matchedEditor.uid,
+                editorName: matchedEditor.displayName,
+              }
+            : values;
+
           let linkedSubmissionId = '';
           const syncMode = shouldSyncEntryToLedger({
             isAdmin,
-            link: values.link,
-            editorUid: values.editorUid,
+            link: resolvedValues.link,
+            editorUid: resolvedValues.editorUid,
           });
           if (syncMode === 'create') {
-            linkedSubmissionId = await createLedgerSubmissionFromCalendar({
+            const syncResult = await upsertLedgerSubmissionFromCalendar({
               brandName: activeBrand.name,
-              editorUid: values.editorUid,
-              editorName: values.editorName,
-              contentType: values.contentType,
-              title: values.title,
-              link: values.link,
-              date: values.date,
+              editorUid: resolvedValues.editorUid,
+              editorName: resolvedValues.editorName,
+              contentType: resolvedValues.contentType,
+              title: resolvedValues.title,
+              link: resolvedValues.link,
+              date: resolvedValues.date,
             });
+            linkedSubmissionId = syncResult.submissionId;
           }
-          await createCloudReel(authUser.uid, activeBrand.brandId, values, linkedSubmissionId);
+          await createCloudReel(
+            authUser.uid,
+            activeBrand.brandId,
+            resolvedValues,
+            linkedSubmissionId
+          );
           if (linkedSubmissionId) {
             showToast(
               'success',
-              `Saved and added to ${values.editorName}'s Stalite Ledger as Pending.`
+              `Saved and added to ${resolvedValues.editorName}'s Stalite Ledger as Pending.`
+            );
+          } else if (isAdmin && resolvedValues.editorName && !resolvedValues.editorUid) {
+            showToast(
+              'success',
+              `Saved on calendar only. ${resolvedValues.editorName} is not a registered Stalite Ledger editor yet.`
             );
           }
         } else {
@@ -499,6 +550,12 @@ function CadenceShell() {
           const next = [...localReels, newReel];
           setLocalReels(next);
           saveLocalReels(next);
+          if (values.editorName) {
+            showToast(
+              'success',
+              'Saved in this browser only. Sign in as admin to sync entries to Stalite Ledger.'
+            );
+          }
         }
         const [y, m] = values.date.split('-').map(Number);
         if (y && m) {
@@ -511,7 +568,7 @@ function CadenceShell() {
         setBusySaving(false);
       }
     },
-    [activeBrand, isCloud, isAdmin, authUser, localReels, showToast]
+    [activeBrand, isCloud, isAdmin, authUser, registeredEditors, localReels, showToast]
   );
 
   const handleSaveReelEdit = useCallback(
@@ -520,46 +577,61 @@ function CadenceShell() {
       setBusySaving(true);
       try {
         if (isCloud && authUser) {
+          const matchedEditor = updates.editorUid
+            ? registeredEditors.find((e) => e.uid === updates.editorUid) ?? null
+            : findMatchingRegisteredEditor(updates.editorName, registeredEditors);
+          const resolvedUpdates: CadenceReelFormInput & { stage: ReelStage } = matchedEditor
+            ? {
+                ...updates,
+                editorUid: matchedEditor.uid,
+                editorName: matchedEditor.displayName,
+              }
+            : updates;
+
           let linkedSubmissionId = reel.linkedSubmissionId;
           const syncMode = shouldSyncEntryToLedger({
             isAdmin,
-            link: updates.link,
-            editorUid: updates.editorUid,
+            link: resolvedUpdates.link,
+            editorUid: resolvedUpdates.editorUid,
             existingLinkedSubmissionId: reel.linkedSubmissionId,
           });
+          let syncAction: 'created' | 'updated' | 'recreated' | null = null;
 
-          if (syncMode === 'create') {
-            linkedSubmissionId = await createLedgerSubmissionFromCalendar({
+          if (syncMode === 'create' || syncMode === 'update') {
+            const syncResult = await upsertLedgerSubmissionFromCalendar({
+              existingSubmissionId: reel.linkedSubmissionId,
               brandName: activeBrand.name,
-              editorUid: updates.editorUid,
-              editorName: updates.editorName,
-              contentType: updates.contentType,
-              title: updates.title,
-              link: updates.link,
-              date: updates.date,
+              editorUid: resolvedUpdates.editorUid,
+              editorName: resolvedUpdates.editorName,
+              contentType: resolvedUpdates.contentType,
+              title: resolvedUpdates.title,
+              link: resolvedUpdates.link,
+              date: resolvedUpdates.date,
             });
-          } else if (syncMode === 'update' && linkedSubmissionId) {
-            await updateLedgerSubmissionFromCalendar(linkedSubmissionId, {
-              brandName: activeBrand.name,
-              contentType: updates.contentType,
-              title: updates.title,
-              link: updates.link,
-              date: updates.date,
-            });
+            linkedSubmissionId = syncResult.submissionId;
+            syncAction = syncResult.action;
           }
 
           await updateCloudReel(reel.brandId, reel.reelId, {
-            ...updates,
+            ...resolvedUpdates,
             linkedSubmissionId,
           });
 
-          if (syncMode === 'create' && linkedSubmissionId) {
+          if (syncAction === 'created' || syncAction === 'recreated') {
             showToast(
               'success',
-              `Saved and added to ${updates.editorName}'s Stalite Ledger as Pending.`
+              `Saved and added to ${resolvedUpdates.editorName}'s Stalite Ledger as Pending.`
             );
-          } else if (syncMode === 'update') {
-            showToast('success', `Updated calendar entry and ${reel.editorName || 'editor'}'s Ledger.`);
+          } else if (syncAction === 'updated') {
+            showToast(
+              'success',
+              `Updated calendar entry and ${resolvedUpdates.editorName || reel.editorName || 'editor'}'s Ledger.`
+            );
+          } else if (isAdmin && resolvedUpdates.editorName && !resolvedUpdates.editorUid) {
+            showToast(
+              'success',
+              `Saved on calendar only. ${resolvedUpdates.editorName} is not a registered Stalite Ledger editor yet.`
+            );
           }
         } else {
           const next = localReels.map((r) =>
@@ -580,6 +652,12 @@ function CadenceShell() {
           );
           setLocalReels(next);
           saveLocalReels(next);
+          if (updates.editorName) {
+            showToast(
+              'success',
+              'Saved in this browser only. Sign in as admin to sync entries to Stalite Ledger.'
+            );
+          }
         }
 
         const [y, m] = updates.date.split('-').map(Number);
@@ -593,8 +671,50 @@ function CadenceShell() {
         setBusySaving(false);
       }
     },
-    [activeBrand, isCloud, isAdmin, authUser, localReels, showToast]
+    [activeBrand, isCloud, isAdmin, authUser, registeredEditors, localReels, showToast]
   );
+
+  const handleSyncUnsynced = useCallback(async () => {
+    if (!activeBrand || !isCloud || !isAdmin || unsyncedEligibleReels.length === 0) return;
+    setSyncingUnsynced(true);
+    setNotice(null);
+    let syncedCount = 0;
+    try {
+      for (const { reel, editor } of unsyncedEligibleReels) {
+        const res = await upsertLedgerSubmissionFromCalendar({
+          brandName: activeBrand.name,
+          editorUid: editor.uid,
+          editorName: editor.displayName,
+          contentType: reel.contentType,
+          title: reel.title,
+          link: reel.link,
+          date: reel.date,
+        });
+        await updateCloudReel(reel.brandId, reel.reelId, {
+          contentType: reel.contentType,
+          title: reel.title,
+          link: reel.link,
+          editorName: editor.displayName,
+          editorUid: editor.uid,
+          date: reel.date,
+          stage: reel.stage,
+          linkedSubmissionId: res.submissionId,
+        });
+        syncedCount += 1;
+      }
+      showToast(
+        'success',
+        `Synced ${syncedCount} ${syncedCount === 1 ? 'entry' : 'entries'} to Stalite Ledger as Pending.`
+      );
+    } catch (err) {
+      showToast(
+        'error',
+        formatReadableSyncError(err, 'Could not sync all entries to Stalite Ledger.')
+      );
+    } finally {
+      setSyncingUnsynced(false);
+    }
+  }, [activeBrand, isCloud, isAdmin, unsyncedEligibleReels, showToast]);
 
   const handleDeleteReel = useCallback(
     async (reel: CadenceReel) => {
@@ -754,6 +874,9 @@ function CadenceShell() {
               setAddEntryModal({ open: true, defaultDate: dateStr })
             }
             onEditReel={(reel) => setEditingReel(reel)}
+            unsyncedCount={unsyncedEligibleReels.length}
+            syncingToLedger={syncingUnsynced}
+            onSyncUnsynced={() => void handleSyncUnsynced()}
           />
         ) : (
           <section className="mx-auto w-full max-w-[1280px] px-4 py-8 sm:px-6 sm:py-10 lg:px-8">

@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
 import {
   CADENCE_LIMITS,
+  findMatchingRegisteredEditor,
+  formatReadableSyncError,
   getTodayStr,
-  isValidEntryLink,
   mergeEditorOptions,
   validateReelForm,
 } from './cadenceUtils';
@@ -92,16 +93,17 @@ export function AddReelModal({
     ? editorChoice.slice(7)
     : '';
 
-  const resolvedEditorName = selectedRegistered?.displayName ?? selectedManualName;
-  const resolvedEditorUid = selectedRegistered?.uid ?? '';
-  const hasValidLink = Boolean(link.trim() && isValidEntryLink(link));
+  const matchedManualToRegistered = selectedManualName
+    ? findMatchingRegisteredEditor(selectedManualName, registeredEditors)
+    : null;
+  const resolvedRegistered = selectedRegistered ?? matchedManualToRegistered;
+  const resolvedEditorName = resolvedRegistered?.displayName ?? selectedManualName;
+  const resolvedEditorUid = resolvedRegistered?.uid ?? '';
 
   function handleConfirmNewEditor() {
     const cleaned = newEditorDraft.trim().slice(0, CADENCE_LIMITS.editorNameMax);
     if (!cleaned) return;
-    const matchedReg = registeredEditors.find(
-      (e) => e.displayName.trim().toLowerCase() === cleaned.toLowerCase()
-    );
+    const matchedReg = findMatchingRegisteredEditor(cleaned, registeredEditors);
     if (matchedReg) {
       setEditorChoice(`uid:${matchedReg.uid}`);
     } else {
@@ -132,7 +134,7 @@ export function AddReelModal({
       await onSubmit(check.sanitized);
     } catch (err) {
       setErrors({
-        general: err instanceof Error ? err.message : 'Could not save entry.',
+        general: formatReadableSyncError(err, 'Could not save entry.'),
       });
     }
   }
@@ -293,10 +295,10 @@ export function AddReelModal({
             >
               <option value="">Unassigned</option>
               {registeredEditors.length > 0 && (
-                <optgroup label="Registered editors">
+                <optgroup label="Registered editors (syncs to Ledger)">
                   {registeredEditors.map((editor) => (
                     <option key={editor.uid} value={`uid:${editor.uid}`}>
-                      {editor.displayName}
+                      {editor.email ? `${editor.displayName} (${editor.email})` : editor.displayName}
                     </option>
                   ))}
                 </optgroup>
@@ -338,14 +340,19 @@ export function AddReelModal({
               </div>
             )}
 
-            {isAdmin && selectedRegistered && hasValidLink && (
+            {isAdmin && resolvedRegistered && (
               <p className="mt-1.5 text-[12px] text-[#2E7D52]">
-                Will automatically add a Pending entry in {selectedRegistered.displayName}&apos;s Ledger.
+                Will automatically add a Pending entry in {resolvedRegistered.displayName}&apos;s Ledger.
               </p>
             )}
-            {isAdmin && selectedManualName && (
-              <p className="mt-1.5 text-[12px] text-[#646E67]">
-                Manual editor: saved on calendar only (no registered Ledger account).
+            {isAdmin && selectedManualName && !resolvedRegistered && (
+              <p className="mt-1.5 text-[12px] text-[#7F5A20]">
+                Manual editor: saved on calendar only. Have this editor sign into Stalite Ledger once, then pick their account under Registered editors to sync.
+              </p>
+            )}
+            {!isAdmin && resolvedEditorName && (
+              <p className="mt-1.5 text-[12px] text-[#7F5A20]">
+                Sign in as admin to sync entries to Stalite Ledger.
               </p>
             )}
           </div>

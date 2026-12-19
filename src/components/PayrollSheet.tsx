@@ -156,7 +156,7 @@ export function PayrollSheet({
                       <td className="px-3 py-2.5 border-r border-[#DCE6F4]">
                         <div className="font-medium text-[#0F1E33]">{row.editorName}</div>
                         <div className="text-[11px] text-[#5C728F] font-mono truncate max-w-[240px]">
-                          {row.email || '—'}
+                          {row.email || '-'}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#3E536E]">

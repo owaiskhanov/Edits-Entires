@@ -88,7 +88,7 @@ export function formatShortDate(dateStr: string): string {
 
 export function formatDuration(seconds: number): string {
   const safe = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds) : 0;
-  if (safe === 0) return '—';
+  if (safe === 0) return '-';
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;

@@ -207,7 +207,7 @@ export function SubmissionsSheet({
                 <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
               </a>
             ) : (
-              <span className="text-xs text-[#8BA0BC]">—</span>
+              <span className="text-xs text-[#8BA0BC]">-</span>
             )}
           </td>
           <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono text-xs tabular-nums text-[#3E536E] whitespace-nowrap">
@@ -218,7 +218,7 @@ export function SubmissionsSheet({
           </td>
           <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-xs whitespace-nowrap">
             {row.status !== 'Approved' ? (
-              <span className="text-[#8BA0BC]">—</span>
+              <span className="text-[#8BA0BC]">-</span>
             ) : row.payrollStatus === 'Paid' ? (
               <span className="text-[#1D4ED8] font-medium">Paid</span>
             ) : (

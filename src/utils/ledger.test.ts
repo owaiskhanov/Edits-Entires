@@ -175,7 +175,7 @@ test('deriveMonthKey and formatDuration work accurately', () => {
   assert.equal(deriveMonthKey('bad-date'), '');
   assert.equal(formatDuration(42), '0:42');
   assert.equal(formatDuration(95), '1:35');
-  assert.equal(formatDuration(0), '—');
+  assert.equal(formatDuration(0), '-');
 });
 
 test('validateSubmissionInput allows optional blank link and requires Brand', () => {

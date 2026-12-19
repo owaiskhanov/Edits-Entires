@@ -6,7 +6,7 @@ interface ExportHistorySheetProps {
 }
 
 function formatDateTime(ms: number): string {
-  if (!ms) return '—';
+  if (!ms) return '-';
   return new Date(ms).toLocaleString('en-US', {
     year: 'numeric',
     month: 'short',

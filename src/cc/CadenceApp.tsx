@@ -115,7 +115,7 @@ function CadenceShell() {
   useEffect(() => {
     const prevTitle = document.title;
     document.title = activeBrand
-      ? `${activeBrand.name} — Stalite Content Calendar`
+      ? `${activeBrand.name} | Stalite Content Calendar`
       : 'Stalite Content Calendar';
     return () => {
       document.title = prevTitle;
@@ -646,7 +646,7 @@ function CadenceShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9F8] font-['DM_Sans',system-ui,sans-serif] text-[#1F2421]">
+    <div className="flex min-h-screen flex-col bg-[#F8F9F8] font-['DM_Sans',system-ui,sans-serif] text-[#1F2421]">
       {/* Minimal calm top header */}
       <header className="sticky top-0 z-30 border-b border-[#E2E6E2] bg-[#F8F9F8]/95 backdrop-blur-sm">
         <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -733,7 +733,7 @@ function CadenceShell() {
         </div>
       )}
 
-      <main>
+      <main className="flex-1">
         {activeBrand ? (
           <BrandCalendarView
             brand={activeBrand}
@@ -921,6 +921,20 @@ function CadenceShell() {
           </section>
         )}
       </main>
+
+      {isAdmin && (
+        <footer className="border-t border-[#E2E6E2] bg-[#F8F9F8]">
+          <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-[12px] text-[#525B55] sm:px-6 lg:px-8">
+            <span>Stalite Content Calendar</span>
+            <a
+              href="/"
+              className="font-medium text-[#1F2421] underline underline-offset-4 transition-colors duration-150 hover:text-[#4A7859]"
+            >
+              Stalite Ledger
+            </a>
+          </div>
+        </footer>
+      )}
 
       {/* Modals */}
       <BrandModal

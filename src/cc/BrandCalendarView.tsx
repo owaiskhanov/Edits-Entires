@@ -294,7 +294,7 @@ export function BrandCalendarView({
                           borderColor: style.border,
                           color: style.text,
                         }}
-                        title={`${reel.title} — ${metaParts.join(' · ')} (${reel.stage})`}
+                        title={`${reel.title} · ${metaParts.join(' · ')} (${reel.stage})`}
                       >
                         <StageMarker stage={reel.stage} />
                         <span className="min-w-0 flex-1">

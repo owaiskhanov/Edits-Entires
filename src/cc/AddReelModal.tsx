@@ -345,7 +345,7 @@ export function AddReelModal({
             )}
             {isAdmin && selectedManualName && (
               <p className="mt-1.5 text-[12px] text-[#646E67]">
-                Manual editor — saved on calendar only (no registered Ledger account).
+                Manual editor: saved on calendar only (no registered Ledger account).
               </p>
             )}
           </div>

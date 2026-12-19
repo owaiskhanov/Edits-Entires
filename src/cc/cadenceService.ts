@@ -37,6 +37,7 @@ import {
 const LS_BRANDS_KEY = 'cadence_brands_v1';
 const LS_REELS_KEY = 'cadence_reels_v1';
 const LS_EDITORS_KEY = 'cadence_editors_v1';
+const LS_CLEARED_ENTRIES_SENTINEL = 'stalite_cc_entries_cleared_v1';
 const MAX_BRANDS_LIMIT = 100;
 const MAX_REELS_PER_BRAND = 500;
 const MAX_USERS_LIMIT = 200;
@@ -127,6 +128,12 @@ export function saveLocalBrands(brands: CadenceBrand[]): void {
 
 export function loadLocalReels(): CadenceReel[] {
   try {
+    // One-time clean reset of scheduled entries without touching brands, logos, or editors
+    if (localStorage.getItem(LS_CLEARED_ENTRIES_SENTINEL) !== '1') {
+      localStorage.setItem(LS_REELS_KEY, JSON.stringify([]));
+      localStorage.setItem(LS_CLEARED_ENTRIES_SENTINEL, '1');
+      return [];
+    }
     const raw = localStorage.getItem(LS_REELS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
@@ -397,6 +404,81 @@ export async function seedPresetBrandsCloud(ownerId: string): Promise<void> {
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+export async function importBrandsToCloud(
+  ownerId: string,
+  sourceBrands: CadenceBrand[]
+): Promise<number> {
+  const path = 'brands';
+  if (sourceBrands.length === 0) return 0;
+  try {
+    const validBrands = sourceBrands
+      .slice(0, MAX_BRANDS_LIMIT)
+      .map((brand, idx) => {
+        const checked = validateBrandForm({
+          name: brand.name,
+          logoUrl: brand.logoUrl,
+          theme: brand.theme,
+        });
+        if (!checked.valid || !checked.sanitized) return null;
+        return {
+          ...checked.sanitized,
+          orderIndex: idx,
+        };
+      })
+      .filter((b): b is { name: string; logoUrl: string; theme: CadenceThemeId; orderIndex: number } => b !== null);
+
+    if (validBrands.length === 0) return 0;
+    const batch = writeBatch(db);
+    validBrands.forEach((b, idx) => {
+      const brandId = generateCadenceId(`brand${String(idx + 1).padStart(2, '0')}`);
+      batch.set(doc(db, 'brands', brandId), {
+        brandId,
+        ownerId,
+        name: b.name,
+        logoUrl: b.logoUrl,
+        theme: b.theme,
+        orderIndex: Math.max(0, Math.min(10000, Math.floor(b.orderIndex))),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    return validBrands.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAllCloudReels(
+  ownerId: string,
+  brands: CadenceBrand[]
+): Promise<number> {
+  let deleted = 0;
+  for (const brand of brands) {
+    const path = `brands/${brand.brandId}/reels`;
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'brands', brand.brandId, 'reels'),
+          where('ownerId', '==', ownerId),
+          limit(MAX_REELS_PER_BRAND)
+        )
+      );
+      if (snap.empty) continue;
+      const chunkSize = 400;
+      for (let i = 0; i < snap.docs.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        snap.docs.slice(i, i + chunkSize).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+      deleted += snap.docs.length;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  }
+  return deleted;
 }
 
 export async function createLedgerSubmissionFromCalendar(params: {

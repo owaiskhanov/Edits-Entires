@@ -39,7 +39,14 @@ export default defineConfig(() => {
           const ccDir = path.resolve(distDir, 'cc');
           if (fs.existsSync(indexHtml)) {
             fs.mkdirSync(ccDir, {recursive: true});
-            fs.copyFileSync(indexHtml, path.resolve(ccDir, 'index.html'));
+            const html = fs
+              .readFileSync(indexHtml, 'utf8')
+              .replace('<title>Stalite Ledger</title>', '<title>Stalite Content Calendar</title>')
+              .replace(
+                'property="og:title" content="Stalite Ledger"',
+                'property="og:title" content="Stalite Content Calendar"'
+              );
+            fs.writeFileSync(path.resolve(ccDir, 'index.html'), html, 'utf8');
           }
         },
       },

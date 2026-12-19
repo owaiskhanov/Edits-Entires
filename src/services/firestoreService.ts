@@ -366,6 +366,24 @@ export async function deleteSubmissionRecord(submissionId: string): Promise<void
   }
 }
 
+export async function deleteAllSubmissions(submissionIds: string[]): Promise<number> {
+  if (submissionIds.length === 0) return 0;
+  const path = 'submissions (clear all)';
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < submissionIds.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const id of submissionIds.slice(i, i + chunkSize)) {
+        batch.delete(doc(db, 'submissions', id));
+      }
+      await batch.commit();
+    }
+    return submissionIds.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function adminUpdateEditorRate(
   editorUid: string,
   payRatePerVideo: number,

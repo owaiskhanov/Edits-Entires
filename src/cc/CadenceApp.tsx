@@ -12,9 +12,11 @@ import {
   createCloudBrand,
   createCloudReel,
   createLedgerSubmissionFromCalendar,
+  deleteAllCloudReels,
   deleteCloudBrand,
   deleteCloudReel,
   fetchBrandMonthCounts,
+  importBrandsToCloud,
   loadLocalBrands,
   loadLocalEditors,
   loadLocalReels,
@@ -36,6 +38,7 @@ import {
   getCadenceTheme,
   getMonthKey,
   getTodayStr,
+  hasCustomLocalBrands,
   mergeEditorOptions,
   shiftMonth,
   shouldSyncEntryToLedger,
@@ -86,6 +89,7 @@ function CadenceShell() {
     defaultDate: getTodayStr(),
   });
   const [editingReel, setEditingReel] = useState<CadenceReel | null>(null);
+  const [clearEntriesOpen, setClearEntriesOpen] = useState(false);
   const [busySaving, setBusySaving] = useState(false);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
@@ -110,7 +114,9 @@ function CadenceShell() {
   // Sync document title for /cc without affecting Stalite Ledger at /
   useEffect(() => {
     const prevTitle = document.title;
-    document.title = activeBrand ? `${activeBrand.name} — Cadence` : 'Cadence';
+    document.title = activeBrand
+      ? `${activeBrand.name} — Stalite Content Calendar`
+      : 'Stalite Content Calendar';
     return () => {
       document.title = prevTitle;
     };
@@ -253,6 +259,31 @@ function CadenceShell() {
     return localReels.filter((r) => r.brandId === activeBrandId);
   }, [activeBrandId, isCloud, activeBrandReels, localReels]);
 
+  const savedLocalBrandsForImport = useMemo(() => {
+    if (!isCloud || brands.length > 0) return [];
+    const local = loadLocalBrands();
+    return hasCustomLocalBrands(local) ? local : [];
+  }, [isCloud, brands.length]);
+
+  const hasAnyEntries = useMemo(() => {
+    if (!isCloud) return localReels.length > 0;
+    if (activeBrandReels.length > 0) return true;
+    for (const c of cloudMonthCounts.values()) {
+      if (c > 0) return true;
+    }
+    return false;
+  }, [isCloud, localReels.length, activeBrandReels.length, cloudMonthCounts]);
+
+  // Escape-to-close for clear entries modal
+  useEffect(() => {
+    if (!clearEntriesOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busySaving) setClearEntriesOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [clearEntriesOpen, busySaving]);
+
   const handleAddManualEditor = useCallback((name: string) => {
     setManualEditors((prev) => {
       const next = mergeEditorOptions(prev, [name]);
@@ -321,11 +352,17 @@ function CadenceShell() {
           }
         }
         setBrandModalState({ open: false, mode: 'create', brand: null });
+        if (!isCloud) {
+          showToast(
+            'success',
+            'Saved in this browser. Sign in to keep your brands and logos synced across code updates and devices.'
+          );
+        }
       } finally {
         setBusySaving(false);
       }
     },
-    [brandModalState, isCloud, authUser, brands]
+    [brandModalState, isCloud, authUser, brands, showToast]
   );
 
   const handleConfirmDeleteBrand = useCallback(
@@ -366,6 +403,50 @@ function CadenceShell() {
       setSeedingCloud(false);
     }
   }, [authUser, showToast]);
+
+  const handleImportLocalBrands = useCallback(async () => {
+    if (!authUser || savedLocalBrandsForImport.length === 0) return;
+    setSeedingCloud(true);
+    setNotice(null);
+    try {
+      const count = await importBrandsToCloud(authUser.uid, savedLocalBrandsForImport);
+      showToast(
+        'success',
+        `Imported ${count} saved ${count === 1 ? 'brand' : 'brands'} (with logos & colors) to your cloud workspace.`
+      );
+    } catch {
+      showToast('error', 'Could not import saved brands. Please try again.');
+    } finally {
+      setSeedingCloud(false);
+    }
+  }, [authUser, savedLocalBrandsForImport, showToast]);
+
+  const handleConfirmClearEntries = useCallback(async () => {
+    setBusySaving(true);
+    setNotice(null);
+    try {
+      if (isCloud && authUser) {
+        const deleted = await deleteAllCloudReels(authUser.uid, brands);
+        setActiveBrandReels([]);
+        setCloudMonthCounts(new Map());
+        showToast(
+          'success',
+          deleted > 0
+            ? `Cleared ${deleted} calendar ${deleted === 1 ? 'entry' : 'entries'}. All brands, logos, and colors are saved.`
+            : 'No calendar entries to clear. All brands and logos are saved.'
+        );
+      } else {
+        setLocalReels([]);
+        saveLocalReels([]);
+        showToast('success', 'Cleared all calendar entries. All brands, logos, and colors are saved.');
+      }
+      setClearEntriesOpen(false);
+    } catch {
+      showToast('error', 'Could not clear entries. Please try again.');
+    } finally {
+      setBusySaving(false);
+    }
+  }, [isCloud, authUser, brands, showToast]);
 
   const handleAddReel = useCallback(
     async (values: CadenceReelFormInput) => {
@@ -580,13 +661,23 @@ function CadenceShell() {
                 <span>Brands</span>
               </button>
             ) : (
-              <span className="font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[18px] font-semibold tracking-[-0.02em] text-[#1F2421]">
-                Cadence
+              <span className="truncate font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[15px] font-semibold tracking-[-0.02em] text-[#1F2421] sm:text-[18px]">
+                Stalite Content Calendar
               </span>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            {hasAnyEntries && (
+              <button
+                type="button"
+                onClick={() => setClearEntriesOpen(true)}
+                className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[#7A5158] transition-colors duration-150 hover:bg-[#F9F1F2] hover:text-[#6B2F39] sm:text-[13px]"
+              >
+                Clear entries
+              </button>
+            )}
+
             {isCloud ? (
               <button
                 type="button"
@@ -599,6 +690,7 @@ function CadenceShell() {
               <button
                 type="button"
                 onClick={handleSignIn}
+                title="Sign in to save brands, logos, and entries in the cloud across devices and code updates"
                 className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#525B55] transition-colors duration-150 hover:bg-[#ECEFED] hover:text-[#1F2421]"
               >
                 Sign in
@@ -680,11 +772,27 @@ function CadenceShell() {
                   No brands yet
                 </h1>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  {savedLocalBrandsForImport.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleImportLocalBrands}
+                      disabled={seedingCloud}
+                      className="rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60"
+                    >
+                      {seedingCloud
+                        ? 'Importing…'
+                        : `Import my ${savedLocalBrandsForImport.length} saved brands`}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleSeedCloudBrands}
                     disabled={seedingCloud}
-                    className="rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60"
+                    className={
+                      savedLocalBrandsForImport.length > 0
+                        ? 'rounded-lg border border-[#E2E6E2] bg-white px-4 py-2 text-[13px] font-medium text-[#37403A] transition-colors duration-150 hover:bg-[#F3F5F3] disabled:opacity-60'
+                        : 'rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60'
+                    }
                   >
                     {seedingCloud ? 'Loading…' : 'Load my 15 brands'}
                   </button>
@@ -854,6 +962,49 @@ function CadenceShell() {
         onSave={handleSaveReelEdit}
         onDelete={handleDeleteReel}
       />
+
+      {clearEntriesOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F2421]/30 px-4 py-6 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !busySaving) setClearEntriesOpen(false);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-entries-title"
+        >
+          <div className="w-full max-w-[400px] rounded-xl border border-[#E2E6E2] bg-white p-6">
+            <h2
+              id="clear-entries-title"
+              className="font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[18px] font-semibold tracking-[-0.015em] text-[#1F2421]"
+            >
+              Remove all calendar entries?
+            </h2>
+            <p className="mt-2.5 text-[14px] leading-relaxed text-[#525B55]">
+              This removes all scheduled entries across every brand. Your brands, logos, colors,
+              and saved editor names will remain untouched.
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setClearEntriesOpen(false)}
+                disabled={busySaving}
+                className="rounded-lg border border-[#E2E6E2] bg-white px-4 py-2 text-[13px] font-medium text-[#4A534D] transition-colors duration-150 hover:bg-[#F4F6F4] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmClearEntries()}
+                disabled={busySaving}
+                className="rounded-lg bg-[#A35864] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#8E4A55] disabled:opacity-60"
+              >
+                {busySaving ? 'Removing…' : 'Remove all entries'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

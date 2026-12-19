@@ -21,6 +21,7 @@ import {
   adminReviewSubmission,
   adminUpdateEditorRate,
   createSubmission,
+  deleteAllSubmissions,
   deleteSubmissionRecord,
   editorUpdateSubmission,
   ensureUserProfile,
@@ -97,6 +98,7 @@ function LedgerApp() {
   const [submissionModalOpen, setSubmissionModalOpen] = useState(false);
   const [editingSubmission, setEditingSubmission] = useState<VideoSubmission | null>(null);
   const [reviewingSubmission, setReviewingSubmission] = useState<VideoSubmission | null>(null);
+  const [clearLedgerOpen, setClearLedgerOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -105,6 +107,32 @@ function LedgerApp() {
     setTimeout(() => {
       setNotice((prev) => (prev === msg ? '' : prev));
     }, 4000);
+  };
+
+  useEffect(() => {
+    if (!clearLedgerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving) setClearLedgerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [clearLedgerOpen, isSaving]);
+
+  const handleClearAllSubmissions = async () => {
+    if (!isAdminView || submissions.length === 0) return;
+    setIsSaving(true);
+    setDataError('');
+    try {
+      const ids = submissions.map((s) => s.submissionId);
+      const count = await deleteAllSubmissions(ids);
+      setSelectedIds(new Set());
+      setClearLedgerOpen(false);
+      showNotice(`Cleared ${count} ledger ${count === 1 ? 'entry' : 'entries'}. Accounts, rates, brands, and logos remain saved.`);
+    } catch {
+      setDataError('Could not clear entries. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   useEffect(() => {
@@ -662,6 +690,15 @@ function LedgerApp() {
                 {previewAsEditor ? 'Return to Admin view' : 'Preview Editor view'}
               </button>
             )}
+            {isAdminView && submissions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setClearLedgerOpen(true)}
+                className="text-[#B42318] hover:text-[#912018] underline underline-offset-4 cursor-pointer whitespace-nowrap"
+              >
+                Clear all entries
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleSignOut()}
@@ -1003,6 +1040,50 @@ function LedgerApp() {
         onSave={handleSaveAdminReview}
         onDelete={handleDeleteSubmission}
       />
+
+      {clearLedgerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F1E33]/35 px-4 py-6 backdrop-blur-[1px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !isSaving) setClearLedgerOpen(false);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-ledger-title"
+        >
+          <div className="w-full max-w-[420px] border border-[#DCE6F4] bg-white p-6">
+            <h2
+              id="clear-ledger-title"
+              className="font-display text-lg font-semibold text-[#0F1E33]"
+            >
+              Remove all ledger entries?
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[#5C728F]">
+              This permanently removes all {submissions.length} video{' '}
+              {submissions.length === 1 ? 'entry' : 'entries'} from Stalite Ledger. Editor
+              accounts, pay rates, brands, and logos will stay saved.
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setClearLedgerOpen(false)}
+                disabled={isSaving}
+                className="px-4 py-2 text-xs font-medium border border-[#DCE6F4] text-[#3E536E] hover:bg-[#F4F8FD] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleClearAllSubmissions()}
+                disabled={isSaving}
+                className="px-4 py-2 text-xs font-medium text-white bg-[#B42318] hover:bg-[#912018] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isSaving ? 'Removing…' : 'Remove all entries'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

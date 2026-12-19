@@ -396,3 +396,17 @@ export function isCadencePath(pathname: string): boolean {
   const clean = pathname.toLowerCase().replace(/\/+$/, '');
   return clean === '/cc' || clean.startsWith('/cc/');
 }
+
+export function hasCustomLocalBrands(brands: CadenceBrand[]): boolean {
+  if (brands.length !== PRESET_BRANDS.length) return brands.length > 0;
+  return brands.some((brand, idx) => {
+    const preset = PRESET_BRANDS[idx];
+    if (!preset) return true;
+    return (
+      Boolean(brand.logoUrl && brand.logoUrl.trim().length > 0) ||
+      brand.name !== preset.name ||
+      brand.theme !== preset.theme
+    );
+  });
+}
+

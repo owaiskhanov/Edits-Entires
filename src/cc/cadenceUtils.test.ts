@@ -11,6 +11,7 @@ import {
   formatReelCountLabel,
   getCadenceTheme,
   groupReelsByDate,
+  hasCustomLocalBrands,
   isCadencePath,
   isValidEntryLink,
   isValidLogoUrl,
@@ -266,3 +267,20 @@ test('isCadencePath matches /cc cleanly', () => {
   assert.equal(isCadencePath('/'), false);
   assert.equal(isCadencePath('/cca'), false);
 });
+
+test('hasCustomLocalBrands detects logos, renames, theme changes, and added brands', () => {
+  const presets = buildPresetBrands('local');
+  assert.equal(hasCustomLocalBrands(presets), false);
+
+  const withLogo = presets.map((b, i) =>
+    i === 0 ? { ...b, logoUrl: 'https://example.com/logo.png' } : b
+  );
+  assert.equal(hasCustomLocalBrands(withLogo), true);
+
+  const renamed = presets.map((b, i) => (i === 1 ? { ...b, name: 'Ezzi Studio' } : b));
+  assert.equal(hasCustomLocalBrands(renamed), true);
+
+  assert.equal(hasCustomLocalBrands(presets.slice(0, 14)), true);
+  assert.equal(hasCustomLocalBrands([]), false);
+});
+

@@ -27,6 +27,22 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'emit-cc-static-entry',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(__dirname, 'dist');
+          const indexHtml = path.resolve(distDir, 'index.html');
+          const ccDir = path.resolve(distDir, 'cc');
+          if (fs.existsSync(indexHtml)) {
+            fs.mkdirSync(ccDir, {recursive: true});
+            fs.copyFileSync(indexHtml, path.resolve(ccDir, 'index.html'));
+          }
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.

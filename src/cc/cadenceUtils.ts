@@ -1,11 +1,14 @@
 import {
   CADENCE_THEMES,
+  CONTENT_TYPES,
   PRESET_BRANDS,
   type CadenceBrand,
   type CadenceReel,
+  type CadenceReelFormInput,
   type CadenceTheme,
   type CadenceThemeId,
   type CalendarDayCell,
+  type ContentType,
   type ReelStage,
   type ReelStageFilter,
 } from './types';
@@ -14,6 +17,8 @@ export const CADENCE_LIMITS = {
   brandNameMax: 60,
   logoUrlMax: 500,
   reelTitleMax: 120,
+  reelLinkMax: 500,
+  editorNameMax: 80,
 } as const;
 
 const HTTP_URL_REGEX = /^https?:\/\/.+/i;
@@ -183,6 +188,26 @@ export function validateBrandForm(input: {
   return { valid: true, errors: {}, sanitized: { name, logoUrl, theme } };
 }
 
+export function normalizeContentType(raw: unknown): ContentType {
+  if (typeof raw === 'string' && (CONTENT_TYPES as readonly string[]).includes(raw)) {
+    return raw as ContentType;
+  }
+  return 'Reel';
+}
+
+export function isValidEntryLink(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (trimmed === '') return true;
+  if (trimmed.length > CADENCE_LIMITS.reelLinkMax) return false;
+  if (!HTTP_URL_REGEX.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export function validateReelTitle(rawTitle: string): {
   valid: boolean;
   error?: string;
@@ -190,15 +215,81 @@ export function validateReelTitle(rawTitle: string): {
 } {
   const title = rawTitle.trim();
   if (!title) {
-    return { valid: false, error: 'Enter a name for this Reel.' };
+    return { valid: false, error: 'Enter a title.' };
   }
   if (title.length > CADENCE_LIMITS.reelTitleMax) {
     return {
       valid: false,
-      error: `Keep the name under ${CADENCE_LIMITS.reelTitleMax} characters.`,
+      error: `Keep the title under ${CADENCE_LIMITS.reelTitleMax} characters.`,
     };
   }
   return { valid: true, title };
+}
+
+export function validateReelForm(input: CadenceReelFormInput): {
+  valid: boolean;
+  errors: { title?: string; link?: string; date?: string; editorName?: string };
+  sanitized?: {
+    contentType: ContentType;
+    title: string;
+    link: string;
+    editorName: string;
+    date: string;
+    monthKey: string;
+  };
+} {
+  const errors: { title?: string; link?: string; date?: string; editorName?: string } = {};
+  const contentType = normalizeContentType(input.contentType);
+  const titleCheck = validateReelTitle(input.title);
+  if (!titleCheck.valid) errors.title = titleCheck.error;
+
+  const link = input.link.trim();
+  if (link && !isValidEntryLink(link)) {
+    errors.link = 'Enter a valid http:// or https:// link (max 500 chars).';
+  }
+
+  const editorName = input.editorName.trim();
+  if (editorName.length > CADENCE_LIMITS.editorNameMax) {
+    errors.editorName = `Keep editor name under ${CADENCE_LIMITS.editorNameMax} characters.`;
+  }
+
+  const date = input.date.trim();
+  if (!DATE_REGEX.test(date)) {
+    errors.date = 'Choose a valid date.';
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { valid: false, errors };
+  }
+
+  return {
+    valid: true,
+    errors: {},
+    sanitized: {
+      contentType,
+      title: titleCheck.title!,
+      link,
+      editorName,
+      date,
+      monthKey: date.slice(0, 7),
+    },
+  };
+}
+
+export function mergeEditorOptions(...lists: Array<readonly string[]>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const list of lists) {
+    for (const raw of list) {
+      const cleaned = raw.trim().slice(0, CADENCE_LIMITS.editorNameMax);
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(cleaned);
+    }
+  }
+  return result.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 }
 
 export function computeStageCounts(reels: CadenceReel[]): Record<ReelStageFilter, number> {

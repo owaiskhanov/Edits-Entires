@@ -57,16 +57,39 @@ export interface CadenceBrand {
   updatedAtMs: number;
 }
 
+export const CONTENT_TYPES = [
+  'Reel',
+  'Carousel',
+  'Story',
+  'Static Post',
+  'YouTube Short',
+  'Other',
+] as const;
+
+export type ContentType = (typeof CONTENT_TYPES)[number];
+
 export interface CadenceReel {
   reelId: string;
   brandId: string;
   ownerId: string;
   title: string;
+  contentType: ContentType;
+  link: string; // '' or http(s)://...
+  editorName: string; // '' or editor display name
   date: string; // YYYY-MM-DD
   monthKey: string; // YYYY-MM
   stage: ReelStage;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface CadenceReelFormInput {
+  contentType: ContentType;
+  title: string;
+  link: string;
+  editorName: string;
+  date: string;
+  stage?: ReelStage;
 }
 
 export interface CalendarDayCell {

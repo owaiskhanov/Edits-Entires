@@ -11,9 +11,12 @@ import {
   getCadenceTheme,
   groupReelsByDate,
   isCadencePath,
+  isValidEntryLink,
   isValidLogoUrl,
+  mergeEditorOptions,
   shiftMonth,
   validateBrandForm,
+  validateReelForm,
   validateReelTitle,
 } from './cadenceUtils';
 import { CADENCE_THEMES, PRESET_BRANDS, type CadenceReel } from './types';
@@ -73,6 +76,48 @@ test('validateReelTitle rejects empty or oversized titles', () => {
   });
 });
 
+test('validateReelForm validates contentType, title, link, editor, and date', () => {
+  assert.equal(isValidEntryLink(''), true);
+  assert.equal(isValidEntryLink('https://drive.google.com/file/d/abc'), true);
+  assert.equal(isValidEntryLink('javascript:alert(1)'), false);
+
+  const bad = validateReelForm({
+    contentType: 'Reel',
+    title: '  ',
+    link: 'not-a-link',
+    editorName: 'A'.repeat(85),
+    date: '19-12-2026',
+  });
+  assert.equal(bad.valid, false);
+  assert.ok(bad.errors.title);
+  assert.ok(bad.errors.link);
+  assert.ok(bad.errors.editorName);
+  assert.ok(bad.errors.date);
+
+  const ok = validateReelForm({
+    contentType: 'Carousel',
+    title: '  Skincare Myths  ',
+    link: 'https://example.com/post',
+    editorName: '  Aryan  ',
+    date: '2026-12-25',
+  });
+  assert.equal(ok.valid, true);
+  assert.deepEqual(ok.sanitized, {
+    contentType: 'Carousel',
+    title: 'Skincare Myths',
+    link: 'https://example.com/post',
+    editorName: 'Aryan',
+    date: '2026-12-25',
+    monthKey: '2026-12',
+  });
+
+  assert.deepEqual(mergeEditorOptions(['Zara', 'aryan'], ['Aryan', '  ', 'Kabir']), [
+    'Aryan',
+    'Kabir',
+    'Zara',
+  ]);
+});
+
 test('stage counts, filtering, grouping by date, and brand month counts work accurately', () => {
   const reels: CadenceReel[] = [
     {
@@ -80,6 +125,9 @@ test('stage counts, filtering, grouping by date, and brand month counts work acc
       brandId: 'b1',
       ownerId: 'u1',
       title: 'Hook A',
+      contentType: 'Reel',
+      link: '',
+      editorName: '',
       date: '2026-12-19',
       monthKey: '2026-12',
       stage: 'Planned',
@@ -91,6 +139,9 @@ test('stage counts, filtering, grouping by date, and brand month counts work acc
       brandId: 'b1',
       ownerId: 'u1',
       title: 'Hook B',
+      contentType: 'Carousel',
+      link: 'https://example.com/b',
+      editorName: 'Aryan',
       date: '2026-12-19',
       monthKey: '2026-12',
       stage: 'Posted',
@@ -102,6 +153,9 @@ test('stage counts, filtering, grouping by date, and brand month counts work acc
       brandId: 'b2',
       ownerId: 'u1',
       title: 'Teaser',
+      contentType: 'Story',
+      link: '',
+      editorName: '',
       date: '2026-12-20',
       monthKey: '2026-12',
       stage: 'Filmed',

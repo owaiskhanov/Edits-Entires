@@ -248,15 +248,21 @@ service cloud.firestore {
 
     function isValidCadenceReel(data) {
       return data.keys().hasAll([
-          'reelId', 'brandId', 'ownerId', 'title', 'date', 'monthKey', 'stage', 'createdAt', 'updatedAt'
+          'reelId', 'brandId', 'ownerId', 'title', 'contentType', 'link',
+          'editorName', 'date', 'monthKey', 'stage', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'reelId', 'brandId', 'ownerId', 'title', 'date', 'monthKey', 'stage', 'createdAt', 'updatedAt'
+          'reelId', 'brandId', 'ownerId', 'title', 'contentType', 'link',
+          'editorName', 'date', 'monthKey', 'stage', 'createdAt', 'updatedAt'
         ])
         && data.reelId is string && isValidId(data.reelId)
         && data.brandId is string && isValidId(data.brandId)
         && data.ownerId is string && isValidId(data.ownerId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.contentType in ['Reel', 'Carousel', 'Story', 'Static Post', 'YouTube Short', 'Other']
+        && data.link is string && data.link.size() <= 500
+        && (data.link == '' || (data.link.size() >= 8 && data.link.matches('^https?://.+')))
+        && data.editorName is string && data.editorName.size() <= 80
         && data.date is string && data.date.size() == 10
         && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.monthKey is string && data.monthKey.size() == 7
@@ -335,7 +341,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'date', 'monthKey', 'stage', 'updatedAt'
+            'title', 'contentType', 'link', 'editorName', 'date', 'monthKey', 'stage', 'updatedAt'
           ]);
 
         allow delete: if isVerifiedUser() && isValidId(reelId)

@@ -851,45 +851,6 @@ function LedgerApp() {
           </div>
         )}
 
-        {/* Admin Bulk Action Strip */}
-        {isAdminView && adminTab === 'videos' && selectedIds.size > 0 && (
-          <div className="mb-3 px-4 py-2.5 bg-[#EAF2FC] border border-[#C3D4EC] flex flex-wrap items-center justify-between gap-3 text-xs no-print">
-            <span className="font-medium text-[#0F1E33]">{selectedIds.size} selected</span>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => void handleBulkAction('approve')}
-                className="font-medium text-[#15803D] hover:underline cursor-pointer"
-              >
-                Approve selected
-              </button>
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => void handleBulkAction('mark_paid')}
-                className="font-medium text-[#2563EB] hover:underline cursor-pointer"
-              >
-                Mark approved paid
-              </button>
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => void handleBulkAction('mark_unpaid')}
-                className="text-[#3E536E] hover:text-[#0F1E33] hover:underline cursor-pointer"
-              >
-                Mark unpaid
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedIds(new Set())}
-                className="text-[#5C728F] hover:text-[#0F1E33] cursor-pointer"
-              >
-                Clear
-              </button>
-            </div>
-          </div>
-        )}
 
         {!dataLoading &&
           monthKey !== 'ALL' &&

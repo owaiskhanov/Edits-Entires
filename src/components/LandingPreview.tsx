@@ -43,20 +43,14 @@ export function LandingPreview({ authError, isSigningIn, onSignIn }: LandingPrev
 
           <div className="bg-white border border-[#DCE6F4] overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left min-w-[780px]">
+              <table className="w-full border-collapse text-left min-w-[680px]">
                 <thead>
                   <tr className="bg-[#EAF2FC] border-b border-[#C3D4EC] text-xs font-medium text-[#3E536E]">
-                    <th className="w-11 px-3 py-2.5 border-r border-[#DCE6F4] text-center font-mono text-[11px] text-[#5C728F]">
-                      #
-                    </th>
-                    <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[120px]">Date</th>
-                    <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[140px]">Editor</th>
-                    <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[170px]">Brand</th>
-                    <th className="px-3 py-2.5 border-r border-[#DCE6F4]">Video Title</th>
-                    <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[110px]">Link</th>
-                    <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[86px] text-right">Length</th>
-                    <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[120px]">Approval</th>
-                    <th className="px-3 py-2.5 w-[96px]">Payroll</th>
+                    <th className="px-3.5 py-2.5 border-r border-[#DCE6F4] w-[190px]">Brand Name</th>
+                    <th className="px-3.5 py-2.5 border-r border-[#DCE6F4] w-[130px]">Date</th>
+                    <th className="px-3.5 py-2.5 border-r border-[#DCE6F4] min-w-[240px]">Video Title</th>
+                    <th className="px-3.5 py-2.5 border-r border-[#DCE6F4] w-[160px]">Link</th>
+                    <th className="px-3.5 py-2.5 w-[180px]">Edited By</th>
                   </tr>
                 </thead>
               </table>

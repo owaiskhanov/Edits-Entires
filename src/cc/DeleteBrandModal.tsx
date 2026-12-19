@@ -55,7 +55,7 @@ export function DeleteBrandModal({
           </button>
         </div>
         <p className="text-[14px] leading-relaxed text-[#525B55]">
-          <span className="font-medium text-[#1F2421]">{brand.name}</span> and all of its scheduled Reels will be removed. This cannot be undone.
+          <span className="font-medium text-[#1F2421]">{brand.name}</span>, all of its scheduled entries, and any linked entries in Stalite Ledger will be removed. This cannot be undone.
         </p>
         <div className="mt-6 flex items-center justify-end gap-2.5">
           <button

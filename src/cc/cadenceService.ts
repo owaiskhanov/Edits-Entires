@@ -275,13 +275,14 @@ export function subscribeBrandReels(
   );
 }
 
-export async function fetchBrandMonthCounts(
+export async function fetchBrandEntryTotals(
   ownerId: string,
   brands: CadenceBrand[],
   monthKey: string
-): Promise<Map<string, number>> {
-  const counts = new Map<string, number>();
-  if (!ownerId || brands.length === 0) return counts;
+): Promise<{ monthCounts: Map<string, number>; totalCount: number }> {
+  const monthCounts = new Map<string, number>();
+  let totalCount = 0;
+  if (!ownerId || brands.length === 0) return { monthCounts, totalCount };
 
   await Promise.all(
     brands.map(async (brand) => {
@@ -293,6 +294,7 @@ export async function fetchBrandMonthCounts(
           limit(MAX_REELS_PER_BRAND)
         );
         const snap = await getDocs(q);
+        totalCount += snap.size;
         let count = 0;
         for (const d of snap.docs) {
           const data = d.data() as Record<string, unknown>;
@@ -304,14 +306,23 @@ export async function fetchBrandMonthCounts(
                 : '';
           if (dMonth === monthKey) count += 1;
         }
-        counts.set(brand.brandId, count);
+        monthCounts.set(brand.brandId, count);
       } catch (err) {
         handleFirestoreError(err, OperationType.LIST, path);
       }
     })
   );
 
-  return counts;
+  return { monthCounts, totalCount };
+}
+
+export async function fetchBrandMonthCounts(
+  ownerId: string,
+  brands: CadenceBrand[],
+  monthKey: string
+): Promise<Map<string, number>> {
+  const { monthCounts } = await fetchBrandEntryTotals(ownerId, brands, monthKey);
+  return monthCounts;
 }
 
 export async function createCloudBrand(

@@ -1,4 +1,4 @@
-import { Calendar, Download, FileSpreadsheet, History, Plus, Receipt } from 'lucide-react';
+import { Calendar, Download, FileSpreadsheet, History, Receipt } from 'lucide-react';
 
 interface MobileBottomDockProps {
   isAdminView: boolean;
@@ -17,22 +17,9 @@ export function MobileBottomDock({
   onSelectAdminTab,
   onSelectEditorTab,
   onExportCsv,
-  onNewEntry,
 }: MobileBottomDockProps) {
   return (
     <>
-      {/* Floating New Entry Icon Button (Mobile Admin Only) */}
-      {isAdminView && (
-        <button
-          type="button"
-          onClick={onNewEntry}
-          aria-label="Add new video entry"
-          className="fixed right-4 bottom-[4.75rem] z-40 w-13 h-13 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-95 text-white shadow-lg flex items-center justify-center transition-transform cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] md:hidden no-print"
-        >
-          <Plus className="w-6 h-6" strokeWidth={2.25} aria-hidden="true" />
-        </button>
-      )}
-
       {/* Bottom Navigation Dock (Mobile Only, 56px height) */}
       <nav
         aria-label="Mobile navigation"
@@ -91,6 +78,14 @@ export function MobileBottomDock({
                 <Download className="w-[18px] h-[18px]" aria-hidden="true" />
                 <span className="whitespace-nowrap">CSV</span>
               </button>
+
+              <a
+                href="/cc"
+                className="flex-1 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium border-t-2 border-transparent text-[#3E536E] hover:text-[#2563EB] transition-colors min-h-[44px]"
+              >
+                <Calendar className="w-[18px] h-[18px]" aria-hidden="true" />
+                <span className="whitespace-nowrap">Calendar</span>
+              </a>
             </>
           ) : (
             <>

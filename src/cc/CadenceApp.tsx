@@ -16,7 +16,7 @@ import {
   deleteCloudBrand,
   deleteCloudReel,
   deleteLedgerSubmissionSafe,
-  fetchBrandMonthCounts,
+  fetchBrandEntryTotals,
   importBrandsToCloud,
   loadLocalBrands,
   loadLocalEditors,
@@ -69,6 +69,7 @@ function CadenceShell() {
   const [registeredEditors, setRegisteredEditors] = useState<RegisteredEditorOption[]>([]);
   const [manualEditors, setManualEditors] = useState<string[]>(() => loadLocalEditors());
   const [cloudMonthCounts, setCloudMonthCounts] = useState<Map<string, number>>(new Map());
+  const [cloudTotalEntries, setCloudTotalEntries] = useState(0);
   const [loadingBrands, setLoadingBrands] = useState(true);
   const [loadingReels, setLoadingReels] = useState(false);
   const [seedingCloud, setSeedingCloud] = useState(false);
@@ -161,10 +162,18 @@ function CadenceShell() {
     return unsub;
   }, [authReady, isCloud, authUser, isAdmin, showToast]);
 
-  // Load brands from Firestore (cloud) or localStorage (local)
+  // Load brands from Firestore (cloud admin) or localStorage (signed out)
   useEffect(() => {
     if (!authReady) return;
     if (isCloud && authUser) {
+      if (!isAdmin) {
+        setBrands([]);
+        setActiveBrandReels([]);
+        setCloudMonthCounts(new Map());
+        setCloudTotalEntries(0);
+        setLoadingBrands(false);
+        return;
+      }
       setLoadingBrands(true);
       const unsub = subscribeCadenceBrands(
         authUser.uid,
@@ -186,7 +195,7 @@ function CadenceShell() {
       setLocalReels(loadLocalReels());
       setLoadingBrands(false);
     }
-  }, [authReady, isCloud, authUser, showToast]);
+  }, [authReady, isCloud, isAdmin, authUser, showToast]);
 
   // Load active brand reels live in cloud mode
   useEffect(() => {
@@ -218,14 +227,17 @@ function CadenceShell() {
     return unsub;
   }, [isCloud, authUser, activeBrandId, currentMonthKey, showToast]);
 
-  // Refresh grid month counts in cloud mode when landing grid is shown
+  // Refresh grid month counts and total entries across all months in cloud mode
   useEffect(() => {
-    if (!isCloud || !authUser || activeBrandId || brands.length === 0) return;
+    if (!isCloud || !isAdmin || !authUser || activeBrandId || brands.length === 0) return;
     let cancelled = false;
     const thisMonthKey = getMonthKey(now.getFullYear(), now.getMonth());
-    fetchBrandMonthCounts(authUser.uid, brands, thisMonthKey)
-      .then((counts) => {
-        if (!cancelled) setCloudMonthCounts(counts);
+    fetchBrandEntryTotals(authUser.uid, brands, thisMonthKey)
+      .then(({ monthCounts, totalCount }) => {
+        if (!cancelled) {
+          setCloudMonthCounts(monthCounts);
+          setCloudTotalEntries(totalCount);
+        }
       })
       .catch(() => {
         // Keep last visible counts quietly
@@ -233,7 +245,7 @@ function CadenceShell() {
     return () => {
       cancelled = true;
     };
-  }, [isCloud, authUser, activeBrandId, brands, now]);
+  }, [isCloud, isAdmin, authUser, activeBrandId, brands, now]);
 
   // Close open brand card menu on outside click or Escape
   useEffect(() => {
@@ -297,12 +309,12 @@ function CadenceShell() {
 
   const hasAnyEntries = useMemo(() => {
     if (!isCloud) return localReels.length > 0;
-    if (activeBrandReels.length > 0) return true;
+    if (cloudTotalEntries > 0 || activeBrandReels.length > 0) return true;
     for (const c of cloudMonthCounts.values()) {
       if (c > 0) return true;
     }
     return false;
-  }, [isCloud, localReels.length, activeBrandReels.length, cloudMonthCounts]);
+  }, [isCloud, localReels.length, cloudTotalEntries, activeBrandReels.length, cloudMonthCounts]);
 
   // Escape-to-close for clear entries modal
   useEffect(() => {
@@ -469,6 +481,7 @@ function CadenceShell() {
         );
         setActiveBrandReels([]);
         setCloudMonthCounts(new Map());
+        setCloudTotalEntries(0);
         const ledgerSuffix =
           submissionsDeleted > 0
             ? ` Also removed ${submissionsDeleted} linked ${submissionsDeleted === 1 ? 'entry' : 'entries'} from Stalite Ledger.`
@@ -789,6 +802,36 @@ function CadenceShell() {
   const handleHeaderAddEntry = () => {
     setAddEntryModal({ open: true, defaultDate: getTodayStr() });
   };
+
+  if (authReady && isCloud && !isAdmin) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8F9F8] px-4 py-12 font-['DM_Sans',system-ui,sans-serif] text-[#1F2421]">
+        <div className="w-full max-w-[440px] rounded-xl border border-[#E2E6E2] bg-white p-8 text-center">
+          <h1 className="font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[20px] font-semibold tracking-[-0.015em] text-[#1F2421]">
+            Admin access only
+          </h1>
+          <p className="mt-2.5 text-[14px] leading-relaxed text-[#525B55]">
+            Stalite Content Calendar is managed by admins. You can view your assigned video entries in Stalite Ledger.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <a
+              href="/"
+              className="rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834]"
+            >
+              Open Stalite Ledger
+            </a>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="rounded-lg border border-[#E2E6E2] bg-white px-4 py-2 text-[13px] font-medium text-[#4A534D] transition-colors duration-150 hover:bg-[#F4F6F4]"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F8F9F8] font-['DM_Sans',system-ui,sans-serif] text-[#1F2421]">

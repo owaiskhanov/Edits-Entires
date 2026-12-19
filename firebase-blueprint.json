@@ -1,0 +1,287 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user profile and payroll rate settings for an editor or admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Editor or admin display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Verified Google account email (PII)."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL from Google Auth."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["editor", "admin"],
+          "description": "Access level. Self-registration is always editor unless verified admin email."
+        },
+        "payRatePerVideo": {
+          "type": "number",
+          "description": "Admin-managed payout rate per approved video edit."
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3,
+          "pattern": "^[A-Z]{3}$",
+          "description": "ISO 4217 currency code managed by admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "role", "payRatePerVideo", "currency", "createdAt", "updatedAt"]
+    },
+    "VideoSubmission": {
+      "title": "Video Submission",
+      "description": "Single reel or short-form video edit row tracked for counting, approval, and payroll.",
+      "type": "object",
+      "properties": {
+        "submissionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique document ID."
+        },
+        "editorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the editor who submitted the video."
+        },
+        "editorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name snapshot of the submitting editor."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Video edit title or hook reference."
+        },
+        "clientOrBrand": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional client, channel, or campaign name."
+        },
+        "format": {
+          "type": "string",
+          "enum": ["Reel", "Short", "TikTok", "Ad Cut", "Other"],
+          "description": "Short-form video format category."
+        },
+        "videoUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https?://.+",
+          "description": "Link to review the edited video."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Video duration in seconds (0 if omitted, max 3600)."
+        },
+        "deliveredDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Date edit was delivered (YYYY-MM-DD)."
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Payroll month key derived from deliveredDate (YYYY-MM)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Approved", "Changes Requested"],
+          "description": "Approval workflow status."
+        },
+        "payrollStatus": {
+          "type": "string",
+          "enum": ["Unpaid", "Paid"],
+          "description": "Admin-only background payroll settlement flag."
+        },
+        "paidDate": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Empty string or YYYY-MM-DD date when marked paid."
+        },
+        "editorNote": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional note from the editor."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Review or revision note written by admin."
+        },
+        "approvedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Admin UID who approved the submission, or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "submissionId",
+        "editorUid",
+        "editorName",
+        "title",
+        "clientOrBrand",
+        "format",
+        "videoUrl",
+        "durationSec",
+        "deliveredDate",
+        "monthKey",
+        "status",
+        "payrollStatus",
+        "paidDate",
+        "editorNote",
+        "adminNote",
+        "approvedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PayrollBatch": {
+      "title": "Payroll Export Batch",
+      "description": "Admin-only record of exported monthly payroll reports.",
+      "type": "object",
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique batch document ID."
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Payroll period covered by this export."
+        },
+        "exportedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who exported the report."
+        },
+        "exportedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Admin email snapshot."
+        },
+        "exportType": {
+          "type": "string",
+          "enum": ["Summary CSV", "Line Items CSV", "Marked Paid"],
+          "description": "Kind of payroll action recorded."
+        },
+        "totalApprovedCount": {
+          "type": "number",
+          "description": "Total approved video edits in this report."
+        },
+        "totalEditors": {
+          "type": "number",
+          "description": "Number of editors included in this export."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total payout value across editors in this export."
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3,
+          "pattern": "^[A-Z]{3}$",
+          "description": "ISO 4217 currency code."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional note about the payroll export."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "batchId",
+        "monthKey",
+        "exportedByUid",
+        "exportedByEmail",
+        "exportType",
+        "totalApprovedCount",
+        "totalEditors",
+        "totalAmount",
+        "currency",
+        "note",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Stores verified user profiles, RBAC roles, and admin-managed per-video pay rates. PII-isolated to owner and admin."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/VideoSubmission" },
+      "description": "Spreadsheet rows of posted reels and short-form videos with approval and payroll state."
+    },
+    "/payrollBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/PayrollBatch" },
+      "description": "Admin-only audit log of exported payroll CSV reports and payout runs."
+    }
+  }
+}

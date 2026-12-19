@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #fafbfc;
+  --color-sheet: #ffffff;
+  --color-grid: #e4e8ee;
+  --color-grid-strong: #cfd6e0;
+  --color-band: #f3f5f8;
+  --color-ink: #141b24;
+  --color-ink-secondary: #4b586a;
+  --color-ink-muted: #66758a;
+  --color-ledger: #1d5e4a;
+  --color-ledger-hover: #174c3c;
+  --color-status-approved: #146c43;
+  --color-status-pending: #9a6700;
+  --color-status-changes: #b42318;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Crisp printable payroll statement styles */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Stalite Ledger",
+  "description": "Airy, spreadsheet-style video edit submission, approval workflow, and payroll counting system for short-form video editors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

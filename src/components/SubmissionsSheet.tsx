@@ -2,11 +2,9 @@ import { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   ChevronDown,
   ChevronRight,
   ExternalLink,
-  RotateCcw,
 } from 'lucide-react';
 import type {
   AdminGroupMode,
@@ -18,9 +16,7 @@ import type {
 import {
   computeSheetTotals,
   extractDomainLabel,
-  formatDuration,
   formatShortDate,
-  formatTotalDuration,
   getBrandStyle,
   groupSubmissionsByBrand,
   groupSubmissionsByEditor,
@@ -33,10 +29,10 @@ interface SubmissionsSheetProps {
   groupMode?: AdminGroupMode;
   sortKey: SortKey;
   sortDirection: SortDirection;
-  selectedIds: Set<string>;
+  selectedIds?: Set<string>;
   onToggleSort: (key: SortKey) => void;
-  onToggleSelect: (id: string) => void;
-  onToggleSelectAll: () => void;
+  onToggleSelect?: (id: string) => void;
+  onToggleSelectAll?: () => void;
   onQuickApprove?: (row: VideoSubmission) => void;
   onQuickTogglePaid?: (row: VideoSubmission) => void;
   onOpenReview?: (row: VideoSubmission) => void;
@@ -45,39 +41,17 @@ interface SubmissionsSheetProps {
   onLogFirst?: () => void;
 }
 
-function StatusCellText({ status }: { status: VideoSubmission['status'] }) {
-  if (status === 'Approved') {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-[#15803D] font-medium whitespace-nowrap">
-        <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        Approved
-      </span>
-    );
-  }
-  if (status === 'Changes Requested') {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-[#B91C1C] font-medium whitespace-nowrap">
-        <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
-        Changes Req.
-      </span>
-    );
-  }
-  return <span className="text-[#A16207] font-medium whitespace-nowrap">Pending</span>;
-}
-
 function SortHeaderButton({
   label,
   field,
   activeKey,
   direction,
-  align = 'left',
   onToggle,
 }: {
   label: string;
   field: SortKey;
   activeKey: SortKey;
   direction: SortDirection;
-  align?: 'left' | 'right';
   onToggle: (key: SortKey) => void;
 }) {
   const isActive = activeKey === field;
@@ -85,9 +59,7 @@ function SortHeaderButton({
     <button
       type="button"
       onClick={() => onToggle(field)}
-      className={`inline-flex items-center gap-1 w-full text-xs font-medium text-[#3E536E] hover:text-[#0F1E33] transition-colors cursor-pointer whitespace-nowrap ${
-        align === 'right' ? 'justify-end' : 'justify-start'
-      }`}
+      className="inline-flex items-center justify-start gap-1 w-full text-xs font-medium text-[#3E536E] hover:text-[#0F1E33] transition-colors cursor-pointer whitespace-nowrap"
     >
       <span>{label}</span>
       {isActive &&
@@ -103,25 +75,13 @@ function SortHeaderButton({
 export function SubmissionsSheet({
   rows,
   isAdmin,
-  currentUid,
   groupMode = 'flat',
   sortKey,
   sortDirection,
-  selectedIds,
   onToggleSort,
-  onToggleSelect,
-  onToggleSelectAll,
-  onQuickApprove,
-  onQuickTogglePaid,
-  onOpenReview,
-  onEditSubmission,
-  onDeleteSubmission,
-  onLogFirst,
 }: SubmissionsSheetProps) {
   const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(new Set());
   const totals = computeSheetTotals(rows);
-  const allSelected = rows.length > 0 && rows.every((r) => selectedIds.has(r.submissionId));
-  const showCheckbox = isAdmin;
 
   const toggleGroupCollapse = (key: string) => {
     setCollapsedKeys((prev) => {
@@ -134,54 +94,71 @@ export function SubmissionsSheet({
 
   const effectiveGroupMode: AdminGroupMode = isAdmin ? groupMode : 'flat';
 
-  const renderTableRows = (
-    list: VideoSubmission[],
-    hideColumn: 'none' | 'editor' | 'brand'
-  ) =>
-    list.map((row, index) => {
-      const isSelected = selectedIds.has(row.submissionId);
+  const renderTableHeader = () => (
+    <tr className="bg-[#EAF2FC] border-b border-[#C3D4EC]">
+      <th className="px-3.5 py-2.5 border-r border-[#DCE6F4] w-[190px]">
+        <SortHeaderButton
+          label="Brand Name"
+          field="clientOrBrand"
+          activeKey={sortKey}
+          direction={sortDirection}
+          onToggle={onToggleSort}
+        />
+      </th>
+      <th className="px-3.5 py-2.5 border-r border-[#DCE6F4] w-[130px]">
+        <SortHeaderButton
+          label="Date"
+          field="deliveredDate"
+          activeKey={sortKey}
+          direction={sortDirection}
+          onToggle={onToggleSort}
+        />
+      </th>
+      <th className="px-3.5 py-2.5 border-r border-[#DCE6F4] min-w-[240px]">
+        <SortHeaderButton
+          label="Video Title"
+          field="title"
+          activeKey={sortKey}
+          direction={sortDirection}
+          onToggle={onToggleSort}
+        />
+      </th>
+      <th className="px-3.5 py-2.5 border-r border-[#DCE6F4] w-[160px] text-xs font-medium text-[#3E536E] whitespace-nowrap">
+        Link
+      </th>
+      <th className="px-3.5 py-2.5 w-[180px]">
+        <SortHeaderButton
+          label="Edited By"
+          field="editorName"
+          activeKey={sortKey}
+          direction={sortDirection}
+          onToggle={onToggleSort}
+        />
+      </th>
+    </tr>
+  );
+
+  const renderTableRows = (list: VideoSubmission[]) =>
+    list.map((row) => {
       const brandStyle = getBrandStyle(row.clientOrBrand);
       return (
         <tr
           key={row.submissionId}
-          className={`border-b border-[#DCE6F4] text-[13px] transition-colors ${
-            isSelected ? 'bg-[#EFF6FF]' : 'hover:bg-[#F2F7FE]'
-          }`}
+          className="border-b border-[#DCE6F4] text-[13px] transition-colors hover:bg-[#F2F7FE]"
         >
-          {showCheckbox && (
-            <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-center">
-              <input
-                type="checkbox"
-                aria-label={`Select ${row.title}`}
-                checked={isSelected}
-                onChange={() => onToggleSelect(row.submissionId)}
-                className="w-3.5 h-3.5 accent-[#2563EB] cursor-pointer"
-              />
-            </td>
-          )}
-          <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-center font-mono text-[11px] tabular-nums text-[#5C728F] bg-[#F4F8FD]/70">
-            {index + 1}
+          <td
+            className="px-3.5 py-2.5 border-r border-[#DCE6F4] text-xs font-medium whitespace-nowrap"
+            style={{
+              backgroundColor: brandStyle.bg,
+              color: brandStyle.text,
+            }}
+          >
+            {row.clientOrBrand || 'Unassigned'}
           </td>
-          <td className="px-3 py-2.5 border-r border-[#DCE6F4] font-mono text-xs tabular-nums text-[#3E536E] whitespace-nowrap">
+          <td className="px-3.5 py-2.5 border-r border-[#DCE6F4] font-mono text-xs tabular-nums text-[#3E536E] whitespace-nowrap">
             {formatShortDate(row.deliveredDate)}
           </td>
-          {isAdmin && hideColumn !== 'editor' && (
-            <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-[#0F1E33] font-medium whitespace-nowrap truncate max-w-[160px]">
-              {row.editorName}
-            </td>
-          )}
-          {hideColumn !== 'brand' && (
-            <td
-              className="px-3 py-2.5 border-r border-[#DCE6F4] text-xs font-medium whitespace-nowrap"
-              style={{
-                backgroundColor: brandStyle.bg,
-                color: brandStyle.text,
-              }}
-            >
-              {row.clientOrBrand || 'Unassigned'}
-            </td>
-          )}
-          <td className="px-3 py-2.5 border-r border-[#DCE6F4]">
+          <td className="px-3.5 py-2.5 border-r border-[#DCE6F4]">
             <div className="text-[#0F1E33] font-medium leading-snug">{row.title}</div>
             {(row.adminNote || row.editorNote) && (
               <div
@@ -195,7 +172,7 @@ export function SubmissionsSheet({
               </div>
             )}
           </td>
-          <td className="px-3 py-2.5 border-r border-[#DCE6F4] whitespace-nowrap">
+          <td className="px-3.5 py-2.5 border-r border-[#DCE6F4] whitespace-nowrap">
             {row.videoUrl ? (
               <a
                 href={row.videoUrl}
@@ -210,188 +187,27 @@ export function SubmissionsSheet({
               <span className="text-xs text-[#8BA0BC]">-</span>
             )}
           </td>
-          <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono text-xs tabular-nums text-[#3E536E] whitespace-nowrap">
-            {formatDuration(row.durationSec)}
+          <td className="px-3.5 py-2.5 text-[#0F1E33] font-medium whitespace-nowrap truncate max-w-[200px]">
+            {row.editorName || '-'}
           </td>
-          <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-xs">
-            <StatusCellText status={row.status} />
-          </td>
-          <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-xs whitespace-nowrap">
-            {row.status !== 'Approved' ? (
-              <span className="text-[#8BA0BC]">-</span>
-            ) : row.payrollStatus === 'Paid' ? (
-              <span className="text-[#1D4ED8] font-medium">Paid</span>
-            ) : (
-              <span className="text-[#3E536E]">Unpaid</span>
-            )}
-          </td>
-          {isAdmin && (
-            <td className="px-3 py-2.5 text-right whitespace-nowrap">
-              <div className="inline-flex items-center gap-2.5 justify-end">
-                {row.status !== 'Approved' && onQuickApprove && (
-                  <button
-                    type="button"
-                    onClick={() => onQuickApprove(row)}
-                    className="text-xs font-medium text-[#15803D] hover:underline cursor-pointer"
-                  >
-                    Approve
-                  </button>
-                )}
-                {row.status === 'Approved' && onQuickTogglePaid && (
-                  <button
-                    type="button"
-                    onClick={() => onQuickTogglePaid(row)}
-                    className="text-xs font-medium text-[#2563EB] hover:underline cursor-pointer"
-                  >
-                    {row.payrollStatus === 'Paid' ? 'Mark unpaid' : 'Mark paid'}
-                  </button>
-                )}
-                {onOpenReview && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenReview(row)}
-                    className="text-xs text-[#3E536E] hover:text-[#0F1E33] hover:underline cursor-pointer"
-                  >
-                    Review
-                  </button>
-                )}
-              </div>
-            </td>
-          )}
         </tr>
       );
     });
-
-  const renderTableHeader = (hideColumn: 'none' | 'editor' | 'brand', groupRows?: VideoSubmission[]) => {
-    const isGroupAllSelected =
-      groupRows && groupRows.length > 0 && groupRows.every((r) => selectedIds.has(r.submissionId));
-    return (
-      <tr className="bg-[#EAF2FC] border-b border-[#C3D4EC]">
-        {showCheckbox && (
-          <th className="w-10 px-3 py-2.5 border-r border-[#DCE6F4] text-center">
-            {!groupRows ? (
-              <input
-                type="checkbox"
-                aria-label="Select all visible videos"
-                checked={allSelected}
-                onChange={onToggleSelectAll}
-                className="w-3.5 h-3.5 accent-[#2563EB] cursor-pointer"
-              />
-            ) : (
-              <input
-                type="checkbox"
-                aria-label="Select group videos"
-                checked={Boolean(isGroupAllSelected)}
-                onChange={() => {
-                  const shouldSelect = !isGroupAllSelected;
-                  for (const r of groupRows) {
-                    const has = selectedIds.has(r.submissionId);
-                    if (shouldSelect && !has) onToggleSelect(r.submissionId);
-                    if (!shouldSelect && has) onToggleSelect(r.submissionId);
-                  }
-                }}
-                className="w-3.5 h-3.5 accent-[#2563EB] cursor-pointer"
-              />
-            )}
-          </th>
-        )}
-        <th className="w-11 px-3 py-2.5 border-r border-[#DCE6F4] text-center font-mono text-[11px] font-medium text-[#5C728F]">
-          #
-        </th>
-        <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[112px]">
-          <SortHeaderButton
-            label="Date"
-            field="deliveredDate"
-            activeKey={sortKey}
-            direction={sortDirection}
-            onToggle={onToggleSort}
-          />
-        </th>
-        {isAdmin && hideColumn !== 'editor' && (
-          <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[140px]">
-            <SortHeaderButton
-              label="Editor"
-              field="editorName"
-              activeKey={sortKey}
-              direction={sortDirection}
-              onToggle={onToggleSort}
-            />
-          </th>
-        )}
-        {hideColumn !== 'brand' && (
-          <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[170px]">
-            <SortHeaderButton
-              label="Brand"
-              field="clientOrBrand"
-              activeKey={sortKey}
-              direction={sortDirection}
-              onToggle={onToggleSort}
-            />
-          </th>
-        )}
-        <th className="px-3 py-2.5 border-r border-[#DCE6F4] min-w-[210px]">
-          <SortHeaderButton
-            label="Video Title"
-            field="title"
-            activeKey={sortKey}
-            direction={sortDirection}
-            onToggle={onToggleSort}
-          />
-        </th>
-        <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[112px] text-xs font-medium text-[#3E536E] whitespace-nowrap">
-          Link
-        </th>
-        <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[82px]">
-          <SortHeaderButton
-            label="Length"
-            field="durationSec"
-            activeKey={sortKey}
-            direction={sortDirection}
-            align="right"
-            onToggle={onToggleSort}
-          />
-        </th>
-        <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[132px]">
-          <SortHeaderButton
-            label="Approval"
-            field="status"
-            activeKey={sortKey}
-            direction={sortDirection}
-            onToggle={onToggleSort}
-          />
-        </th>
-        <th className="px-3 py-2.5 border-r border-[#DCE6F4] w-[90px]">
-          <SortHeaderButton
-            label="Payroll"
-            field="payrollStatus"
-            activeKey={sortKey}
-            direction={sortDirection}
-            onToggle={onToggleSort}
-          />
-        </th>
-        {isAdmin && (
-          <th className="px-3 py-2.5 text-xs font-medium text-[#3E536E] text-right whitespace-nowrap w-[150px]">
-            Actions
-          </th>
-        )}
-      </tr>
-    );
-  };
 
   // Empty State
   if (rows.length === 0) {
     return (
       <div className="bg-white border border-[#DCE6F4] overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left min-w-[860px]">
-            <thead>{renderTableHeader('none')}</thead>
+          <table className="w-full border-collapse text-left min-w-[680px]">
+            <thead>{renderTableHeader()}</thead>
           </table>
         </div>
         <div className="px-6 py-14 text-center">
           <p className="text-sm font-medium text-[#0F1E33]">No videos in this view</p>
           <p className="mt-1 text-xs text-[#5C728F]">
             {isAdmin
-              ? 'Add entries with a link and editor in the Content Calendar, or adjust your filters.'
+              ? 'Add entries with an editor in the Content Calendar, or adjust your filters.'
               : 'Entries logged for you from the Content Calendar will appear here automatically.'}
           </p>
         </div>
@@ -435,24 +251,16 @@ export function SubmissionsSheet({
                   <span>{group.label}</span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums">
-                  <span>{group.totals.rowCount} total</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{group.totals.approvedCount} approved</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{group.totals.pendingCount} pending</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{group.totals.changesCount} changes</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{group.totals.paidApprovedCount} paid</span>
+                <div className="text-xs font-mono tabular-nums">
+                  {group.totals.rowCount} {group.totals.rowCount === 1 ? 'video' : 'videos'}
                 </div>
               </button>
 
               {!isCollapsed && (
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left min-w-[820px]">
-                    <thead>{renderTableHeader(effectiveGroupMode, group.rows)}</thead>
-                    <tbody>{renderTableRows(group.rows, effectiveGroupMode)}</tbody>
+                  <table className="w-full border-collapse text-left min-w-[680px]">
+                    <thead>{renderTableHeader()}</thead>
+                    <tbody>{renderTableRows(group.rows)}</tbody>
                   </table>
                 </div>
               )}
@@ -460,72 +268,40 @@ export function SubmissionsSheet({
           );
         })}
 
-        {/* Overall Grand Totals Strip */}
         <div className="bg-[#EAF2FC] border border-[#C3D4EC] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-medium text-[#0F1E33]">
           <div>
-            Σ Grand Total ({groups.length}{' '}
+            Total ({groups.length}{' '}
             {effectiveGroupMode === 'editor'
-              ? groups.length === 1 ? 'editor' : 'editors'
-              : groups.length === 1 ? 'brand' : 'brands'}
+              ? groups.length === 1
+                ? 'editor'
+                : 'editors'
+              : groups.length === 1
+              ? 'brand'
+              : 'brands'}
             )
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-            <span>{totals.rowCount} videos</span>
-            <span aria-hidden="true" className="text-[#94B0D8]">·</span>
-            <span className="text-[#15803D]">{totals.approvedCount} approved</span>
-            <span aria-hidden="true" className="text-[#94B0D8]">·</span>
-            <span className="text-[#A16207]">{totals.pendingCount} pending</span>
-            <span aria-hidden="true" className="text-[#94B0D8]">·</span>
-            <span className="text-[#B91C1C]">{totals.changesCount} changes</span>
-            <span aria-hidden="true" className="text-[#94B0D8]">·</span>
-            <span className="text-[#1D4ED8]">{totals.paidApprovedCount}/{totals.approvedCount} paid</span>
-            <span aria-hidden="true" className="text-[#94B0D8]">·</span>
-            <span>{formatTotalDuration(totals.totalDurationSec)}</span>
+          <div className="font-mono tabular-nums">
+            {totals.rowCount} {totals.rowCount === 1 ? 'video' : 'videos'}
           </div>
         </div>
       </div>
     );
   }
 
-  // Standard Flat Excel Sheet View
+  // Standard Flat Sheet View
   return (
     <div className="bg-white border border-[#DCE6F4] overflow-hidden">
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left min-w-[920px]">
-          <thead>{renderTableHeader('none')}</thead>
-          <tbody>{renderTableRows(rows, 'none')}</tbody>
+        <table className="w-full border-collapse text-left min-w-[680px]">
+          <thead>{renderTableHeader()}</thead>
+          <tbody>{renderTableRows(rows)}</tbody>
           <tfoot>
             <tr className="bg-[#EAF2FC] border-t border-[#C3D4EC] text-xs font-medium text-[#0F1E33]">
-              {showCheckbox && <td className="border-r border-[#DCE6F4]" />}
-              <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-center font-mono text-[11px] text-[#5C728F]">
-                Σ
+              <td colSpan={5} className="px-3.5 py-2.5 text-[#3E536E]">
+                Total:{' '}
+                <span className="font-mono tabular-nums text-[#0F1E33]">{totals.rowCount}</span>{' '}
+                {totals.rowCount === 1 ? 'video' : 'videos'}
               </td>
-              <td
-                colSpan={isAdmin ? 5 : 4}
-                className="px-3 py-2.5 border-r border-[#DCE6F4] text-[#3E536E]"
-              >
-                Total: <span className="font-mono tabular-nums text-[#0F1E33]">{totals.rowCount}</span> videos
-                <span aria-hidden="true" className="mx-2 text-[#94B0D8]">·</span>
-                <span className="font-mono tabular-nums text-[#15803D]">{totals.approvedCount}</span> approved
-                <span aria-hidden="true" className="mx-2 text-[#94B0D8]">·</span>
-                <span className="font-mono tabular-nums text-[#A16207]">{totals.pendingCount}</span> pending
-                <span aria-hidden="true" className="mx-2 text-[#94B0D8]">·</span>
-                <span className="font-mono tabular-nums text-[#B91C1C]">{totals.changesCount}</span> changes req.
-              </td>
-              <td className="px-3 py-2.5 border-r border-[#DCE6F4] text-right font-mono tabular-nums text-[#0F1E33] whitespace-nowrap">
-                {formatTotalDuration(totals.totalDurationSec)}
-              </td>
-              <td className="px-3 py-2.5 border-r border-[#DCE6F4] font-mono tabular-nums text-[#15803D] whitespace-nowrap">
-                {totals.approvedCount} counted
-              </td>
-              <td className="px-3 py-2.5 border-r border-[#DCE6F4] font-mono tabular-nums text-[#3E536E] whitespace-nowrap">
-                {totals.paidApprovedCount}/{totals.approvedCount} paid
-              </td>
-              {isAdmin && (
-                <td className="px-3 py-2.5 text-right text-[#5C728F] font-mono tabular-nums whitespace-nowrap">
-                  {totals.unpaidApprovedCount} unpaid
-                </td>
-              )}
             </tr>
           </tfoot>
         </table>

@@ -498,7 +498,11 @@ export function EditReelModal({
                   : 'text-[#A35864] hover:bg-[#F9F1F2]'
               }`}
             >
-              {confirmingDelete ? 'Confirm delete' : 'Delete'}
+              {confirmingDelete
+                ? reel?.linkedSubmissionId
+                  ? 'Delete from both'
+                  : 'Confirm delete'
+                : 'Delete'}
             </button>
 
             <div className="flex items-center gap-2">

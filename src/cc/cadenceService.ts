@@ -363,7 +363,52 @@ export async function updateCloudBrand(
   }
 }
 
-export async function deleteCloudBrand(ownerId: string, brandId: string): Promise<void> {
+function collectUniqueSubmissionIds(
+  docs: Array<{ data: () => Record<string, unknown> }>
+): string[] {
+  const ids = new Set<string>();
+  for (const d of docs) {
+    const raw = d.data().linkedSubmissionId;
+    if (typeof raw === 'string' && raw.trim()) {
+      ids.add(raw.trim());
+    }
+  }
+  return Array.from(ids);
+}
+
+async function batchDeleteSubmissionDocs(submissionIds: string[]): Promise<number> {
+  if (submissionIds.length === 0) return 0;
+  const chunkSize = 400;
+  let deleted = 0;
+  for (let i = 0; i < submissionIds.length; i += chunkSize) {
+    const chunk = submissionIds.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => batch.delete(doc(db, 'submissions', id)));
+    await batch.commit();
+    deleted += chunk.length;
+  }
+  return deleted;
+}
+
+export async function deleteLedgerSubmissionSafe(submissionId: string): Promise<boolean> {
+  const trimmed = submissionId.trim();
+  if (!trimmed) return false;
+  const path = `submissions/${trimmed}`;
+  try {
+    await deleteDoc(doc(db, 'submissions', trimmed));
+    return true;
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === 'not-found') return false;
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteCloudBrand(
+  ownerId: string,
+  brandId: string,
+  alsoDeleteLinkedSubmissions = false
+): Promise<number> {
   const reelsPath = `brands/${brandId}/reels`;
   try {
     const snap = await getDocs(
@@ -373,12 +418,21 @@ export async function deleteCloudBrand(ownerId: string, brandId: string): Promis
         limit(MAX_REELS_PER_BRAND)
       )
     );
+    let submissionsDeleted = 0;
     if (!snap.empty) {
-      const batch = writeBatch(db);
-      snap.docs.forEach((reelDoc) => batch.delete(reelDoc.ref));
-      await batch.commit();
+      if (alsoDeleteLinkedSubmissions) {
+        const linkedIds = collectUniqueSubmissionIds(snap.docs);
+        submissionsDeleted = await batchDeleteSubmissionDocs(linkedIds);
+      }
+      const chunkSize = 400;
+      for (let i = 0; i < snap.docs.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        snap.docs.slice(i, i + chunkSize).forEach((reelDoc) => batch.delete(reelDoc.ref));
+        await batch.commit();
+      }
     }
     await deleteDoc(doc(db, 'brands', brandId));
+    return submissionsDeleted;
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, reelsPath);
   }
@@ -454,9 +508,11 @@ export async function importBrandsToCloud(
 
 export async function deleteAllCloudReels(
   ownerId: string,
-  brands: CadenceBrand[]
-): Promise<number> {
-  let deleted = 0;
+  brands: CadenceBrand[],
+  alsoDeleteLinkedSubmissions = false
+): Promise<{ reelsDeleted: number; submissionsDeleted: number }> {
+  let reelsDeleted = 0;
+  let submissionsDeleted = 0;
   for (const brand of brands) {
     const path = `brands/${brand.brandId}/reels`;
     try {
@@ -468,18 +524,22 @@ export async function deleteAllCloudReels(
         )
       );
       if (snap.empty) continue;
+      if (alsoDeleteLinkedSubmissions) {
+        const linkedIds = collectUniqueSubmissionIds(snap.docs);
+        submissionsDeleted += await batchDeleteSubmissionDocs(linkedIds);
+      }
       const chunkSize = 400;
       for (let i = 0; i < snap.docs.length; i += chunkSize) {
         const batch = writeBatch(db);
         snap.docs.slice(i, i + chunkSize).forEach((d) => batch.delete(d.ref));
         await batch.commit();
       }
-      deleted += snap.docs.length;
+      reelsDeleted += snap.docs.length;
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   }
-  return deleted;
+  return { reelsDeleted, submissionsDeleted };
 }
 
 export async function createLedgerSubmissionFromCalendar(params: {

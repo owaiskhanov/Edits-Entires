@@ -15,6 +15,7 @@ import {
   deleteAllCloudReels,
   deleteCloudBrand,
   deleteCloudReel,
+  deleteLedgerSubmissionSafe,
   fetchBrandMonthCounts,
   importBrandsToCloud,
   loadLocalBrands,
@@ -400,7 +401,13 @@ function CadenceShell() {
       setNotice(null);
       try {
         if (isCloud && authUser) {
-          await deleteCloudBrand(authUser.uid, brand.brandId);
+          const removedSubmissions = await deleteCloudBrand(authUser.uid, brand.brandId, isAdmin);
+          if (removedSubmissions > 0) {
+            showToast(
+              'success',
+              `Deleted ${brand.name} and removed ${removedSubmissions} linked ${removedSubmissions === 1 ? 'entry' : 'entries'} from Stalite Ledger.`
+            );
+          }
         } else {
           const nextBrands = brands.filter((b) => b.brandId !== brand.brandId);
           const nextReels = localReels.filter((r) => r.brandId !== brand.brandId);
@@ -417,7 +424,7 @@ function CadenceShell() {
         setBusySaving(false);
       }
     },
-    [isCloud, authUser, brands, localReels, activeBrandId, showToast]
+    [isCloud, isAdmin, authUser, brands, localReels, activeBrandId, showToast]
   );
 
   const handleSeedCloudBrands = useCallback(async () => {
@@ -455,13 +462,21 @@ function CadenceShell() {
     setNotice(null);
     try {
       if (isCloud && authUser) {
-        const deleted = await deleteAllCloudReels(authUser.uid, brands);
+        const { reelsDeleted, submissionsDeleted } = await deleteAllCloudReels(
+          authUser.uid,
+          brands,
+          isAdmin
+        );
         setActiveBrandReels([]);
         setCloudMonthCounts(new Map());
+        const ledgerSuffix =
+          submissionsDeleted > 0
+            ? ` Also removed ${submissionsDeleted} linked ${submissionsDeleted === 1 ? 'entry' : 'entries'} from Stalite Ledger.`
+            : '';
         showToast(
           'success',
-          deleted > 0
-            ? `Cleared ${deleted} calendar ${deleted === 1 ? 'entry' : 'entries'}. All brands, logos, and colors are saved.`
+          reelsDeleted > 0
+            ? `Cleared ${reelsDeleted} calendar ${reelsDeleted === 1 ? 'entry' : 'entries'}.${ledgerSuffix} All brands, logos, and colors are saved.`
             : 'No calendar entries to clear. All brands and logos are saved.'
         );
       } else {
@@ -475,7 +490,7 @@ function CadenceShell() {
     } finally {
       setBusySaving(false);
     }
-  }, [isCloud, authUser, brands, showToast]);
+  }, [isCloud, isAdmin, authUser, brands, showToast]);
 
   const handleAddReel = useCallback(
     async (values: CadenceReelFormInput) => {
@@ -721,7 +736,17 @@ function CadenceShell() {
       setBusySaving(true);
       try {
         if (isCloud && authUser) {
+          let deletedFromLedger = false;
+          if (isAdmin && reel.linkedSubmissionId) {
+            deletedFromLedger = await deleteLedgerSubmissionSafe(reel.linkedSubmissionId);
+          }
           await deleteCloudReel(reel.brandId, reel.reelId);
+          showToast(
+            'success',
+            deletedFromLedger
+              ? 'Deleted entry from calendar and Stalite Ledger.'
+              : 'Deleted entry from calendar.'
+          );
         } else {
           const next = localReels.filter((r) => r.reelId !== reel.reelId);
           setLocalReels(next);
@@ -732,7 +757,7 @@ function CadenceShell() {
         setBusySaving(false);
       }
     },
-    [isCloud, authUser, localReels]
+    [isCloud, isAdmin, authUser, localReels, showToast]
   );
 
   const handleOpenBrand = (brandId: string) => {
@@ -1118,8 +1143,7 @@ function CadenceShell() {
               Remove all calendar entries?
             </h2>
             <p className="mt-2.5 text-[14px] leading-relaxed text-[#525B55]">
-              This removes all scheduled entries across every brand. Your brands, logos, colors,
-              and saved editor names will remain untouched.
+              This removes all scheduled entries across every brand{isAdmin ? ' and their linked entries in Stalite Ledger' : ''}. Your brands, logos, colors, and saved editor names will remain untouched.
             </p>
             <div className="mt-6 flex items-center justify-end gap-2.5">
               <button

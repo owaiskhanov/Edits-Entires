@@ -19,10 +19,10 @@ import {
   deleteRequestedTestCloudReels,
   fetchBrandEntryTotals,
   importBrandsToCloud,
+  importLocalEntriesToCloud,
   loadLocalBrands,
   loadLocalEditors,
   loadLocalReels,
-  saveLocalBrands,
   saveLocalEditors,
   saveLocalReels,
   seedPresetBrandsCloud,
@@ -34,11 +34,10 @@ import {
   upsertLedgerSubmissionFromCalendar,
 } from './cadenceService';
 import {
-  countBrandReelsForMonth,
   findMatchingRegisteredEditor,
+  formatAuthSignInError,
   formatReadableSyncError,
   formatReelCountLabel,
-  generateCadenceId,
   getCadenceTheme,
   getMonthKey,
   getTodayStr,
@@ -65,7 +64,7 @@ function CadenceShell() {
   const [authReady, setAuthReady] = useState(false);
 
   const [brands, setBrands] = useState<CadenceBrand[]>([]);
-  const [localReels, setLocalReels] = useState<CadenceReel[]>([]);
+  const [localReels, setLocalReels] = useState<CadenceReel[]>(() => loadLocalReels());
   const [activeBrandReels, setActiveBrandReels] = useState<CadenceReel[]>([]);
   const [registeredEditors, setRegisteredEditors] = useState<RegisteredEditorOption[]>([]);
   const [manualEditors, setManualEditors] = useState<string[]>(() => loadLocalEditors());
@@ -74,6 +73,9 @@ function CadenceShell() {
   const [loadingBrands, setLoadingBrands] = useState(true);
   const [loadingReels, setLoadingReels] = useState(false);
   const [seedingCloud, setSeedingCloud] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [importingLocalEntries, setImportingLocalEntries] = useState(false);
+  const [confirmDiscardLocal, setConfirmDiscardLocal] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'error' | 'success'; text: string } | null>(null);
 
   const [activeBrandId, setActiveBrandId] = useState<string | null>(null);
@@ -164,51 +166,44 @@ function CadenceShell() {
     return unsub;
   }, [authReady, isCloud, authUser, isAdmin, showToast]);
 
-  // Load brands from Firestore (cloud admin) or localStorage (signed out)
+  // Load brands from shared admin Firestore workspace
   useEffect(() => {
     if (!authReady) return;
-    if (isCloud && authUser) {
-      if (!isAdmin) {
-        setBrands([]);
-        setActiveBrandReels([]);
-        setCloudMonthCounts(new Map());
-        setCloudTotalEntries(0);
-        setLoadingBrands(false);
-        return;
-      }
-      setLoadingBrands(true);
-      const unsub = subscribeCadenceBrands(
-        authUser.uid,
-        (nextBrands) => {
-          setBrands(nextBrands);
-          setLoadingBrands(false);
-        },
-        (err) => {
-          setLoadingBrands(false);
-          showToast(
-            'error',
-            err instanceof Error ? 'Unable to load your synced brands right now.' : 'Sync error.'
-          );
-        }
-      );
-      return unsub;
-    } else {
-      setBrands(loadLocalBrands());
-      setLocalReels(loadLocalReels());
+    setLocalReels(loadLocalReels());
+    if (!isCloud || !isAdmin || !authUser) {
+      setBrands([]);
+      setActiveBrandReels([]);
+      setCloudMonthCounts(new Map());
+      setCloudTotalEntries(0);
       setLoadingBrands(false);
+      return;
     }
+    setLoadingBrands(true);
+    const unsub = subscribeCadenceBrands(
+      (nextBrands) => {
+        setBrands(nextBrands);
+        setLoadingBrands(false);
+      },
+      (err) => {
+        setLoadingBrands(false);
+        showToast(
+          'error',
+          formatReadableSyncError(err, 'Unable to load your synced brands right now.')
+        );
+      }
+    );
+    return unsub;
   }, [authReady, isCloud, isAdmin, authUser, showToast]);
 
-  // Load active brand reels live in cloud mode
+  // Load active brand reels live from shared admin Firestore workspace
   useEffect(() => {
-    if (!isCloud || !authUser || !activeBrandId) {
+    if (!isCloud || !isAdmin || !authUser || !activeBrandId) {
       setActiveBrandReels([]);
       setLoadingReels(false);
       return;
     }
     setLoadingReels(true);
     const unsub = subscribeBrandReels(
-      authUser.uid,
       activeBrandId,
       (nextReels) => {
         setActiveBrandReels(nextReels);
@@ -221,20 +216,23 @@ function CadenceShell() {
           return copy;
         });
       },
-      () => {
+      (err) => {
         setLoadingReels(false);
-        showToast('error', 'Unable to load entries for this brand.');
+        showToast(
+          'error',
+          formatReadableSyncError(err, 'Unable to load entries for this brand.')
+        );
       }
     );
     return unsub;
-  }, [isCloud, authUser, activeBrandId, currentMonthKey, showToast]);
+  }, [isCloud, isAdmin, authUser, activeBrandId, currentMonthKey, showToast]);
 
   // Refresh grid month counts and total entries across all months in cloud mode
   useEffect(() => {
     if (!isCloud || !isAdmin || !authUser || activeBrandId || brands.length === 0) return;
     let cancelled = false;
     const thisMonthKey = getMonthKey(now.getFullYear(), now.getMonth());
-    fetchBrandEntryTotals(authUser.uid, brands, thisMonthKey)
+    fetchBrandEntryTotals(brands, thisMonthKey)
       .then(({ monthCounts, totalCount }) => {
         if (!cancelled) {
           setCloudMonthCounts(monthCounts);
@@ -263,7 +261,7 @@ function CadenceShell() {
     }
 
     testCleanupStartedRef.current = true;
-    void deleteRequestedTestCloudReels(authUser.uid, brands, true)
+    void deleteRequestedTestCloudReels(brands, true)
       .then(({ reelsDeleted, submissionsDeleted }) => {
         try {
           localStorage.setItem(SENTINEL, '1');
@@ -311,17 +309,10 @@ function CadenceShell() {
     }
   }, [brands, activeBrandId]);
 
-  const currentCalendarMonthKey = getMonthKey(now.getFullYear(), now.getMonth());
-  const localMonthCounts = useMemo(
-    () => countBrandReelsForMonth(localReels, currentCalendarMonthKey),
-    [localReels, currentCalendarMonthKey]
-  );
-
   const visibleBrandReels = useMemo(() => {
-    if (!activeBrandId) return [];
-    if (isCloud) return activeBrandReels;
-    return localReels.filter((r) => r.brandId === activeBrandId);
-  }, [activeBrandId, isCloud, activeBrandReels, localReels]);
+    if (!activeBrandId || !isCloud || !isAdmin) return [];
+    return activeBrandReels;
+  }, [activeBrandId, isCloud, isAdmin, activeBrandReels]);
 
   const unsyncedEligibleReels = useMemo(() => {
     if (!isCloud || !isAdmin) return [];
@@ -340,19 +331,19 @@ function CadenceShell() {
   }, [isCloud, isAdmin, activeBrandReels, registeredEditors]);
 
   const savedLocalBrandsForImport = useMemo(() => {
-    if (!isCloud || brands.length > 0) return [];
+    if (!isCloud || !isAdmin || brands.length > 0) return [];
     const local = loadLocalBrands();
     return hasCustomLocalBrands(local) ? local : [];
-  }, [isCloud, brands.length]);
+  }, [isCloud, isAdmin, brands.length]);
 
   const hasAnyEntries = useMemo(() => {
-    if (!isCloud) return localReels.length > 0;
+    if (!isCloud || !isAdmin) return false;
     if (cloudTotalEntries > 0 || activeBrandReels.length > 0) return true;
     for (const c of cloudMonthCounts.values()) {
       if (c > 0) return true;
     }
     return false;
-  }, [isCloud, localReels.length, cloudTotalEntries, activeBrandReels.length, cloudMonthCounts]);
+  }, [isCloud, isAdmin, cloudTotalEntries, activeBrandReels.length, cloudMonthCounts]);
 
   // Escape-to-close for clear entries modal
   useEffect(() => {
@@ -374,14 +365,17 @@ function CadenceShell() {
 
   const handleSignIn = useCallback(async () => {
     setNotice(null);
+    setSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
       setActiveBrandId(null);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        showToast('error', 'Sign-in was interrupted. Please try again.');
+      const msg = formatAuthSignInError(err);
+      if (msg) {
+        showToast('error', msg);
       }
+    } finally {
+      setSigningIn(false);
     }
   }, [showToast]);
 
@@ -394,150 +388,162 @@ function CadenceShell() {
 
   const handleSaveBrand = useCallback(
     async (values: { name: string; logoUrl: string; theme: CadenceThemeId }) => {
+      if (!isCloud || !isAdmin || !authUser) {
+        showToast('error', 'Sign in as an admin to save brands to the cloud.');
+        return;
+      }
       setBusySaving(true);
       setNotice(null);
       try {
         if (brandModalState.mode === 'edit' && brandModalState.brand) {
-          const targetId = brandModalState.brand.brandId;
-          if (isCloud && authUser) {
-            await updateCloudBrand(targetId, values);
-          } else {
-            const next = brands.map((b) =>
-              b.brandId === targetId
-                ? { ...b, ...values, updatedAtMs: Date.now() }
-                : b
-            );
-            setBrands(next);
-            saveLocalBrands(next);
-          }
+          await updateCloudBrand(brandModalState.brand.brandId, values);
         } else {
-          if (isCloud && authUser) {
-            const maxOrder = brands.reduce((m, b) => Math.max(m, b.orderIndex), -1);
-            await createCloudBrand(authUser.uid, values, maxOrder + 1);
-          } else {
-            const stamp = Date.now();
-            const newBrand: CadenceBrand = {
-              brandId: generateCadenceId('brand'),
-              ownerId: 'local',
-              name: values.name,
-              logoUrl: values.logoUrl,
-              theme: values.theme,
-              orderIndex: brands.reduce((m, b) => Math.max(m, b.orderIndex), -1) + 1,
-              createdAtMs: stamp,
-              updatedAtMs: stamp,
-            };
-            const next = [...brands, newBrand];
-            setBrands(next);
-            saveLocalBrands(next);
-          }
+          const maxOrder = brands.reduce((m, b) => Math.max(m, b.orderIndex), -1);
+          await createCloudBrand(authUser.uid, values, maxOrder + 1);
         }
         setBrandModalState({ open: false, mode: 'create', brand: null });
-        if (!isCloud) {
-          showToast(
-            'success',
-            'Saved in this browser. Sign in to keep your brands and logos synced across code updates and devices.'
-          );
-        }
       } finally {
         setBusySaving(false);
       }
     },
-    [brandModalState, isCloud, authUser, brands, showToast]
+    [brandModalState, isCloud, isAdmin, authUser, brands, showToast]
   );
 
   const handleConfirmDeleteBrand = useCallback(
     async (brand: CadenceBrand) => {
+      if (!isCloud || !isAdmin || !authUser) return;
       setBusySaving(true);
       setNotice(null);
       try {
-        if (isCloud && authUser) {
-          const removedSubmissions = await deleteCloudBrand(authUser.uid, brand.brandId, isAdmin);
-          if (removedSubmissions > 0) {
-            showToast(
-              'success',
-              `Deleted ${brand.name} and removed ${removedSubmissions} linked ${removedSubmissions === 1 ? 'entry' : 'entries'} from Stalite Ledger.`
-            );
-          }
-        } else {
-          const nextBrands = brands.filter((b) => b.brandId !== brand.brandId);
-          const nextReels = localReels.filter((r) => r.brandId !== brand.brandId);
-          setBrands(nextBrands);
-          setLocalReels(nextReels);
-          saveLocalBrands(nextBrands);
-          saveLocalReels(nextReels);
+        const removedSubmissions = await deleteCloudBrand(brand.brandId, true);
+        if (removedSubmissions > 0) {
+          showToast(
+            'success',
+            `Deleted ${brand.name} and removed ${removedSubmissions} linked ${removedSubmissions === 1 ? 'entry' : 'entries'} from Stalite Ledger.`
+          );
         }
         if (activeBrandId === brand.brandId) setActiveBrandId(null);
         setBrandToDelete(null);
-      } catch {
-        showToast('error', 'Could not delete brand. Please try again.');
+      } catch (err) {
+        showToast('error', formatReadableSyncError(err, 'Could not delete brand. Please try again.'));
       } finally {
         setBusySaving(false);
       }
     },
-    [isCloud, isAdmin, authUser, brands, localReels, activeBrandId, showToast]
+    [isCloud, isAdmin, authUser, activeBrandId, showToast]
   );
 
   const handleSeedCloudBrands = useCallback(async () => {
-    if (!authUser) return;
+    if (!authUser || !isAdmin) return;
     setSeedingCloud(true);
     setNotice(null);
     try {
       await seedPresetBrandsCloud(authUser.uid);
-    } catch {
-      showToast('error', 'Could not load preset brands. Please try again.');
+    } catch (err) {
+      showToast('error', formatReadableSyncError(err, 'Could not load preset brands. Please try again.'));
     } finally {
       setSeedingCloud(false);
     }
-  }, [authUser, showToast]);
+  }, [authUser, isAdmin, showToast]);
 
   const handleImportLocalBrands = useCallback(async () => {
-    if (!authUser || savedLocalBrandsForImport.length === 0) return;
+    if (!authUser || !isAdmin || savedLocalBrandsForImport.length === 0) return;
     setSeedingCloud(true);
     setNotice(null);
     try {
       const count = await importBrandsToCloud(authUser.uid, savedLocalBrandsForImport);
       showToast(
         'success',
-        `Imported ${count} saved ${count === 1 ? 'brand' : 'brands'} (with logos & colors) to your cloud workspace.`
+        `Imported ${count} saved ${count === 1 ? 'brand' : 'brands'} (with logos and colors) to your cloud workspace.`
       );
-    } catch {
-      showToast('error', 'Could not import saved brands. Please try again.');
+    } catch (err) {
+      showToast('error', formatReadableSyncError(err, 'Could not import saved brands. Please try again.'));
     } finally {
       setSeedingCloud(false);
     }
-  }, [authUser, savedLocalBrandsForImport, showToast]);
+  }, [authUser, isAdmin, savedLocalBrandsForImport, showToast]);
+
+  const handleImportLocalEntries = useCallback(async () => {
+    if (!authUser || !isAdmin || localReels.length === 0) return;
+    setImportingLocalEntries(true);
+    setConfirmDiscardLocal(false);
+    setNotice(null);
+    try {
+      const result = await importLocalEntriesToCloud({
+        ownerId: authUser.uid,
+        cloudBrands: brands,
+        localBrands: loadLocalBrands(),
+        localReels,
+        registeredEditors,
+      });
+      setLocalReels([]);
+      const thisMonthKey = getMonthKey(now.getFullYear(), now.getMonth());
+      const latestBrands = brands;
+      if (latestBrands.length > 0) {
+        fetchBrandEntryTotals(latestBrands, thisMonthKey)
+          .then(({ monthCounts, totalCount }) => {
+            setCloudMonthCounts(monthCounts);
+            setCloudTotalEntries(totalCount);
+          })
+          .catch(() => {});
+      }
+      const parts: string[] = [];
+      parts.push(
+        `Imported ${result.importedReels} ${result.importedReels === 1 ? 'entry' : 'entries'} to cloud calendar`
+      );
+      if (result.syncedToLedger > 0) {
+        parts.push(`synced ${result.syncedToLedger} to Stalite Ledger`);
+      }
+      if (result.createdBrands > 0) {
+        parts.push(`created ${result.createdBrands} missing ${result.createdBrands === 1 ? 'brand' : 'brands'}`);
+      }
+      if (result.skippedDuplicates > 0) {
+        parts.push(`skipped ${result.skippedDuplicates} duplicate${result.skippedDuplicates === 1 ? '' : 's'}`);
+      }
+      showToast('success', `${parts.join(', ')}.`);
+    } catch (err) {
+      showToast(
+        'error',
+        formatReadableSyncError(err, 'Could not import local entries right now. Your browser copies are still saved.')
+      );
+    } finally {
+      setImportingLocalEntries(false);
+    }
+  }, [authUser, isAdmin, localReels, brands, registeredEditors, now, showToast]);
+
+  const handleDiscardLocalEntries = useCallback(() => {
+    if (!confirmDiscardLocal) {
+      setConfirmDiscardLocal(true);
+      return;
+    }
+    saveLocalReels([]);
+    setLocalReels([]);
+    setConfirmDiscardLocal(false);
+    showToast('success', 'Cleared unsynced browser entries.');
+  }, [confirmDiscardLocal, showToast]);
 
   const handleConfirmClearEntries = useCallback(async () => {
+    if (!isCloud || !isAdmin || !authUser) return;
     setBusySaving(true);
     setNotice(null);
     try {
-      if (isCloud && authUser) {
-        const { reelsDeleted, submissionsDeleted } = await deleteAllCloudReels(
-          authUser.uid,
-          brands,
-          isAdmin
-        );
-        setActiveBrandReels([]);
-        setCloudMonthCounts(new Map());
-        setCloudTotalEntries(0);
-        const ledgerSuffix =
-          submissionsDeleted > 0
-            ? ` Also removed ${submissionsDeleted} linked ${submissionsDeleted === 1 ? 'entry' : 'entries'} from Stalite Ledger.`
-            : '';
-        showToast(
-          'success',
-          reelsDeleted > 0
-            ? `Cleared ${reelsDeleted} calendar ${reelsDeleted === 1 ? 'entry' : 'entries'}.${ledgerSuffix} All brands, logos, and colors are saved.`
-            : 'No calendar entries to clear. All brands and logos are saved.'
-        );
-      } else {
-        setLocalReels([]);
-        saveLocalReels([]);
-        showToast('success', 'Cleared all calendar entries. All brands, logos, and colors are saved.');
-      }
+      const { reelsDeleted, submissionsDeleted } = await deleteAllCloudReels(brands, true);
+      setActiveBrandReels([]);
+      setCloudMonthCounts(new Map());
+      setCloudTotalEntries(0);
+      const ledgerSuffix =
+        submissionsDeleted > 0
+          ? ` Also removed ${submissionsDeleted} linked ${submissionsDeleted === 1 ? 'entry' : 'entries'} from Stalite Ledger.`
+          : '';
+      showToast(
+        'success',
+        reelsDeleted > 0
+          ? `Cleared ${reelsDeleted} calendar ${reelsDeleted === 1 ? 'entry' : 'entries'}.${ledgerSuffix} All brands, logos, and colors are saved.`
+          : 'No calendar entries to clear. All brands and logos are saved.'
+      );
       setClearEntriesOpen(false);
-    } catch {
-      showToast('error', 'Could not clear entries. Please try again.');
+    } catch (err) {
+      showToast('error', formatReadableSyncError(err, 'Could not clear entries. Please try again.'));
     } finally {
       setBusySaving(false);
     }
@@ -545,83 +551,61 @@ function CadenceShell() {
 
   const handleAddReel = useCallback(
     async (values: CadenceReelFormInput) => {
-      if (!activeBrand) return;
+      if (!activeBrand || !isCloud || !isAdmin || !authUser) {
+        throw new Error('Sign in as an admin to save synced calendar entries.');
+      }
       setBusySaving(true);
       try {
-        if (isCloud && authUser) {
-          const matchedEditor = values.editorUid
-            ? registeredEditors.find((e) => e.uid === values.editorUid) ?? null
-            : findMatchingRegisteredEditor(values.editorName, registeredEditors);
-          const resolvedValues: CadenceReelFormInput = matchedEditor
-            ? {
-                ...values,
-                editorUid: matchedEditor.uid,
-                editorName: matchedEditor.displayName,
-              }
-            : values;
+        const matchedEditor = values.editorUid
+          ? registeredEditors.find((e) => e.uid === values.editorUid) ?? null
+          : findMatchingRegisteredEditor(values.editorName, registeredEditors);
+        const resolvedValues: CadenceReelFormInput = matchedEditor
+          ? {
+              ...values,
+              editorUid: matchedEditor.uid,
+              editorName: matchedEditor.displayName,
+            }
+          : values;
 
-          let linkedSubmissionId = '';
-          const syncMode = shouldSyncEntryToLedger({
-            isAdmin,
-            link: resolvedValues.link,
+        let linkedSubmissionId = '';
+        const syncMode = shouldSyncEntryToLedger({
+          isAdmin: true,
+          link: resolvedValues.link,
+          editorUid: resolvedValues.editorUid,
+        });
+        if (syncMode === 'create') {
+          const syncResult = await upsertLedgerSubmissionFromCalendar({
+            brandName: activeBrand.name,
             editorUid: resolvedValues.editorUid,
+            editorName: resolvedValues.editorName,
+            contentType: resolvedValues.contentType,
+            title: resolvedValues.title,
+            link: resolvedValues.link,
+            date: resolvedValues.date,
           });
-          if (syncMode === 'create') {
-            const syncResult = await upsertLedgerSubmissionFromCalendar({
-              brandName: activeBrand.name,
-              editorUid: resolvedValues.editorUid,
-              editorName: resolvedValues.editorName,
-              contentType: resolvedValues.contentType,
-              title: resolvedValues.title,
-              link: resolvedValues.link,
-              date: resolvedValues.date,
-            });
-            linkedSubmissionId = syncResult.submissionId;
-          }
-          await createCloudReel(
-            authUser.uid,
-            activeBrand.brandId,
-            resolvedValues,
-            linkedSubmissionId
+          linkedSubmissionId = syncResult.submissionId;
+        }
+        await createCloudReel(
+          authUser.uid,
+          activeBrand.brandId,
+          resolvedValues,
+          linkedSubmissionId
+        );
+        if (linkedSubmissionId) {
+          showToast(
+            'success',
+            `Saved and added to ${resolvedValues.editorName}'s Stalite Ledger as Pending.`
           );
-          if (linkedSubmissionId) {
-            showToast(
-              'success',
-              `Saved and added to ${resolvedValues.editorName}'s Stalite Ledger as Pending.`
-            );
-          } else if (isAdmin && resolvedValues.editorName && !resolvedValues.editorUid) {
-            showToast(
-              'success',
-              `Saved on calendar only. ${resolvedValues.editorName} is not a registered Stalite Ledger editor yet.`
-            );
-          }
+        } else if (resolvedValues.editorName && !resolvedValues.editorUid) {
+          showToast(
+            'success',
+            `Saved to cloud calendar only. ${resolvedValues.editorName} is not a registered Stalite Ledger editor yet.`
+          );
         } else {
-          const stamp = Date.now();
-          const newReel: CadenceReel = {
-            reelId: generateCadenceId('reel'),
-            brandId: activeBrand.brandId,
-            ownerId: 'local',
-            title: values.title,
-            contentType: values.contentType,
-            link: values.link,
-            editorName: values.editorName,
-            editorUid: values.editorUid,
-            linkedSubmissionId: '',
-            date: values.date,
-            monthKey: values.date.slice(0, 7),
-            stage: 'Planned',
-            createdAtMs: stamp,
-            updatedAtMs: stamp,
-          };
-          const next = [...localReels, newReel];
-          setLocalReels(next);
-          saveLocalReels(next);
-          if (values.editorName) {
-            showToast(
-              'success',
-              'Saved in this browser only. Sign in as admin to sync entries to Stalite Ledger.'
-            );
-          }
+          showToast(
+            'success',
+            'Saved to cloud calendar. Select a registered editor to also show it in Stalite Ledger.'
+          );
         }
         const [y, m] = values.date.split('-').map(Number);
         if (y && m) {
@@ -634,96 +618,73 @@ function CadenceShell() {
         setBusySaving(false);
       }
     },
-    [activeBrand, isCloud, isAdmin, authUser, registeredEditors, localReels, showToast]
+    [activeBrand, isCloud, isAdmin, authUser, registeredEditors, showToast]
   );
 
   const handleSaveReelEdit = useCallback(
     async (reel: CadenceReel, updates: CadenceReelFormInput & { stage: ReelStage }) => {
-      if (!activeBrand) return;
+      if (!activeBrand || !isCloud || !isAdmin || !authUser) {
+        throw new Error('Sign in as an admin to update synced calendar entries.');
+      }
       setBusySaving(true);
       try {
-        if (isCloud && authUser) {
-          const matchedEditor = updates.editorUid
-            ? registeredEditors.find((e) => e.uid === updates.editorUid) ?? null
-            : findMatchingRegisteredEditor(updates.editorName, registeredEditors);
-          const resolvedUpdates: CadenceReelFormInput & { stage: ReelStage } = matchedEditor
-            ? {
-                ...updates,
-                editorUid: matchedEditor.uid,
-                editorName: matchedEditor.displayName,
-              }
-            : updates;
+        const matchedEditor = updates.editorUid
+          ? registeredEditors.find((e) => e.uid === updates.editorUid) ?? null
+          : findMatchingRegisteredEditor(updates.editorName, registeredEditors);
+        const resolvedUpdates: CadenceReelFormInput & { stage: ReelStage } = matchedEditor
+          ? {
+              ...updates,
+              editorUid: matchedEditor.uid,
+              editorName: matchedEditor.displayName,
+            }
+          : updates;
 
-          let linkedSubmissionId = reel.linkedSubmissionId;
-          const syncMode = shouldSyncEntryToLedger({
-            isAdmin,
-            link: resolvedUpdates.link,
+        let linkedSubmissionId = reel.linkedSubmissionId;
+        const syncMode = shouldSyncEntryToLedger({
+          isAdmin: true,
+          link: resolvedUpdates.link,
+          editorUid: resolvedUpdates.editorUid,
+          existingLinkedSubmissionId: reel.linkedSubmissionId,
+        });
+        let syncAction: 'created' | 'updated' | 'recreated' | null = null;
+
+        if (syncMode === 'create' || syncMode === 'update') {
+          const syncResult = await upsertLedgerSubmissionFromCalendar({
+            existingSubmissionId: reel.linkedSubmissionId,
+            brandName: activeBrand.name,
             editorUid: resolvedUpdates.editorUid,
-            existingLinkedSubmissionId: reel.linkedSubmissionId,
+            editorName: resolvedUpdates.editorName,
+            contentType: resolvedUpdates.contentType,
+            title: resolvedUpdates.title,
+            link: resolvedUpdates.link,
+            date: resolvedUpdates.date,
           });
-          let syncAction: 'created' | 'updated' | 'recreated' | null = null;
+          linkedSubmissionId = syncResult.submissionId;
+          syncAction = syncResult.action;
+        }
 
-          if (syncMode === 'create' || syncMode === 'update') {
-            const syncResult = await upsertLedgerSubmissionFromCalendar({
-              existingSubmissionId: reel.linkedSubmissionId,
-              brandName: activeBrand.name,
-              editorUid: resolvedUpdates.editorUid,
-              editorName: resolvedUpdates.editorName,
-              contentType: resolvedUpdates.contentType,
-              title: resolvedUpdates.title,
-              link: resolvedUpdates.link,
-              date: resolvedUpdates.date,
-            });
-            linkedSubmissionId = syncResult.submissionId;
-            syncAction = syncResult.action;
-          }
+        await updateCloudReel(reel.brandId, reel.reelId, {
+          ...resolvedUpdates,
+          linkedSubmissionId,
+        });
 
-          await updateCloudReel(reel.brandId, reel.reelId, {
-            ...resolvedUpdates,
-            linkedSubmissionId,
-          });
-
-          if (syncAction === 'created' || syncAction === 'recreated') {
-            showToast(
-              'success',
-              `Saved and added to ${resolvedUpdates.editorName}'s Stalite Ledger as Pending.`
-            );
-          } else if (syncAction === 'updated') {
-            showToast(
-              'success',
-              `Updated calendar entry and ${resolvedUpdates.editorName || reel.editorName || 'editor'}'s Ledger.`
-            );
-          } else if (isAdmin && resolvedUpdates.editorName && !resolvedUpdates.editorUid) {
-            showToast(
-              'success',
-              `Saved on calendar only. ${resolvedUpdates.editorName} is not a registered Stalite Ledger editor yet.`
-            );
-          }
-        } else {
-          const next = localReels.map((r) =>
-            r.reelId === reel.reelId
-              ? {
-                  ...r,
-                  title: updates.title,
-                  contentType: updates.contentType,
-                  link: updates.link,
-                  editorName: updates.editorName,
-                  editorUid: updates.editorUid,
-                  date: updates.date,
-                  monthKey: updates.date.slice(0, 7),
-                  stage: updates.stage,
-                  updatedAtMs: Date.now(),
-                }
-              : r
+        if (syncAction === 'created' || syncAction === 'recreated') {
+          showToast(
+            'success',
+            `Saved and added to ${resolvedUpdates.editorName}'s Stalite Ledger as Pending.`
           );
-          setLocalReels(next);
-          saveLocalReels(next);
-          if (updates.editorName) {
-            showToast(
-              'success',
-              'Saved in this browser only. Sign in as admin to sync entries to Stalite Ledger.'
-            );
-          }
+        } else if (syncAction === 'updated') {
+          showToast(
+            'success',
+            `Updated calendar entry and ${resolvedUpdates.editorName || reel.editorName || 'editor'}'s Ledger.`
+          );
+        } else if (resolvedUpdates.editorName && !resolvedUpdates.editorUid) {
+          showToast(
+            'success',
+            `Saved to cloud calendar only. ${resolvedUpdates.editorName} is not a registered Stalite Ledger editor yet.`
+          );
+        } else {
+          showToast('success', 'Saved to cloud calendar.');
         }
 
         const [y, m] = updates.date.split('-').map(Number);
@@ -737,7 +698,7 @@ function CadenceShell() {
         setBusySaving(false);
       }
     },
-    [activeBrand, isCloud, isAdmin, authUser, registeredEditors, localReels, showToast]
+    [activeBrand, isCloud, isAdmin, authUser, registeredEditors, showToast]
   );
 
   const handleSyncUnsynced = useCallback(async () => {
@@ -784,31 +745,26 @@ function CadenceShell() {
 
   const handleDeleteReel = useCallback(
     async (reel: CadenceReel) => {
+      if (!isCloud || !isAdmin || !authUser) return;
       setBusySaving(true);
       try {
-        if (isCloud && authUser) {
-          let deletedFromLedger = false;
-          if (isAdmin && reel.linkedSubmissionId) {
-            deletedFromLedger = await deleteLedgerSubmissionSafe(reel.linkedSubmissionId);
-          }
-          await deleteCloudReel(reel.brandId, reel.reelId);
-          showToast(
-            'success',
-            deletedFromLedger
-              ? 'Deleted entry from calendar and Stalite Ledger.'
-              : 'Deleted entry from calendar.'
-          );
-        } else {
-          const next = localReels.filter((r) => r.reelId !== reel.reelId);
-          setLocalReels(next);
-          saveLocalReels(next);
+        let deletedFromLedger = false;
+        if (reel.linkedSubmissionId) {
+          deletedFromLedger = await deleteLedgerSubmissionSafe(reel.linkedSubmissionId);
         }
+        await deleteCloudReel(reel.brandId, reel.reelId);
+        showToast(
+          'success',
+          deletedFromLedger
+            ? 'Deleted entry from calendar and Stalite Ledger.'
+            : 'Deleted entry from calendar.'
+        );
         setEditingReel(null);
       } finally {
         setBusySaving(false);
       }
     },
-    [isCloud, isAdmin, authUser, localReels, showToast]
+    [isCloud, isAdmin, authUser, showToast]
   );
 
   const handleOpenBrand = (brandId: string) => {
@@ -841,7 +797,71 @@ function CadenceShell() {
     setAddEntryModal({ open: true, defaultDate: getTodayStr() });
   };
 
-  if (authReady && isCloud && !isAdmin) {
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8F9F8] px-4 py-12 font-['DM_Sans',system-ui,sans-serif] text-[#525B55]">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#D4DAD5] border-t-[#1F2421]" />
+        <p className="mt-3 text-[13px]">Checking account sync...</p>
+      </div>
+    );
+  }
+
+  if (!isCloud) {
+    return (
+      <div className="flex min-h-screen flex-col bg-[#F8F9F8] font-['DM_Sans',system-ui,sans-serif] text-[#1F2421]">
+        <header className="border-b border-[#E2E6E2] bg-[#F8F9F8]">
+          <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+            <span className="truncate font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[15px] font-semibold tracking-[-0.02em] text-[#1F2421] sm:text-[18px]">
+              Stalite Content Calendar
+            </span>
+            <a
+              href="/"
+              className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#525B55] transition-colors duration-150 hover:bg-[#ECEFED] hover:text-[#1F2421]"
+            >
+              Stalite Ledger
+            </a>
+          </div>
+        </header>
+
+        <main className="flex flex-1 items-center justify-center px-4 py-12">
+          <div className="w-full max-w-[440px] rounded-xl border border-[#E2E6E2] bg-white p-8 text-center">
+            <h1 className="font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[22px] font-semibold tracking-[-0.02em] text-[#1F2421]">
+              Sign in to sync calendar
+            </h1>
+            <p className="mt-2.5 text-[14px] leading-relaxed text-[#525B55]">
+              Stalite Content Calendar saves every brand, logo, and post in the cloud so both admins and Stalite Ledger stay in sync across devices.
+            </p>
+
+            {localReels.length > 0 && (
+              <div className="mt-4 rounded-lg border border-[#E5D7BC] bg-[#FBF6EC] px-3.5 py-2.5 text-left text-[13px] text-[#6B4E1B]">
+                You have <span className="font-semibold">{localReels.length}</span> unsynced {localReels.length === 1 ? 'entry' : 'entries'} saved only in this browser. Sign in with Google to import and sync {localReels.length === 1 ? 'it' : 'them'}.
+              </div>
+            )}
+
+            {notice && (
+              <div
+                role="alert"
+                className="mt-4 rounded-lg border border-[#EBD3D7] bg-[#F9F1F2] px-3.5 py-2.5 text-left text-[13px] text-[#7F3844]"
+              >
+                {notice.text}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleSignIn()}
+              disabled={signingIn}
+              className="mt-6 w-full rounded-lg bg-[#1F2421] px-4 py-2.5 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60"
+            >
+              {signingIn ? 'Opening Google Sign-In...' : 'Sign in with Google'}
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8F9F8] px-4 py-12 font-['DM_Sans',system-ui,sans-serif] text-[#1F2421]">
         <div className="w-full max-w-[440px] rounded-xl border border-[#E2E6E2] bg-white p-8 text-center">
@@ -904,24 +924,20 @@ function CadenceShell() {
               </button>
             )}
 
-            {isCloud ? (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#525B55] transition-colors duration-150 hover:bg-[#ECEFED] hover:text-[#1F2421]"
-              >
-                Sign out
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                title="Sign in to save brands, logos, and entries in the cloud across devices and code updates"
-                className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#525B55] transition-colors duration-150 hover:bg-[#ECEFED] hover:text-[#1F2421]"
-              >
-                Sign in
-              </button>
-            )}
+            <span
+              className="hidden max-w-[190px] truncate text-[12px] text-[#5D6660] md:inline"
+              title={authUser?.email ?? undefined}
+            >
+              {authUser?.email}
+            </span>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#525B55] transition-colors duration-150 hover:bg-[#ECEFED] hover:text-[#1F2421]"
+            >
+              Sign out
+            </button>
 
             {activeBrand && (
               <button
@@ -937,8 +953,42 @@ function CadenceShell() {
         </div>
       </header>
 
+      {localReels.length > 0 && (
+        <div className="mx-auto w-full max-w-[1280px] px-4 pt-4 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E5D7BC] bg-[#FBF6EC] px-4 py-3 text-[13px] text-[#6B4E1B]">
+            <span>
+              Found <span className="font-semibold">{localReels.length}</span> unsynced {localReels.length === 1 ? 'entry' : 'entries'} saved earlier in this browser. Import {localReels.length === 1 ? 'it' : 'them'} to sync across devices and Stalite Ledger.
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDiscardLocalEntries}
+                disabled={importingLocalEntries}
+                className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors duration-150 disabled:opacity-60 ${
+                  confirmDiscardLocal
+                    ? 'bg-[#A35864] text-white hover:bg-[#8E4A55]'
+                    : 'border border-[#DECBA8] bg-white text-[#6B4E1B] hover:bg-[#F5EBD8]'
+                }`}
+              >
+                {confirmDiscardLocal ? 'Confirm discard' : 'Discard'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleImportLocalEntries()}
+                disabled={importingLocalEntries}
+                className="rounded-lg bg-[#1F2421] px-3.5 py-1.5 text-[12px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60"
+              >
+                {importingLocalEntries
+                  ? 'Importing...'
+                  : `Import ${localReels.length} to cloud`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {notice && (
-        <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6 lg:px-8">
+        <div className="mx-auto w-full max-w-[1280px] px-4 pt-4 sm:px-6 lg:px-8">
           <div
             role={notice.tone === 'error' ? 'alert' : 'status'}
             className={`flex items-center justify-between gap-4 rounded-lg border px-4 py-2.5 text-[13px] ${
@@ -995,7 +1045,7 @@ function CadenceShell() {
                   />
                 ))}
               </div>
-            ) : isCloud && brands.length === 0 ? (
+            ) : brands.length === 0 ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#D3D9D4] bg-white px-6 py-16 text-center">
                 <h1 className="font-['Plus_Jakarta_Sans',system-ui,sans-serif] text-[18px] font-semibold text-[#1F2421]">
                   No brands yet
@@ -1009,7 +1059,7 @@ function CadenceShell() {
                       className="rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60"
                     >
                       {seedingCloud
-                        ? 'Importing…'
+                        ? 'Importing...'
                         : `Import my ${savedLocalBrandsForImport.length} saved brands`}
                     </button>
                   )}
@@ -1023,7 +1073,7 @@ function CadenceShell() {
                         : 'rounded-lg bg-[#1F2421] px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[#313834] disabled:opacity-60'
                     }
                   >
-                    {seedingCloud ? 'Loading…' : 'Load my 15 brands'}
+                    {seedingCloud ? 'Loading...' : 'Load my 15 brands'}
                   </button>
                   <button
                     type="button"
@@ -1043,9 +1093,7 @@ function CadenceShell() {
               >
                 {brands.map((brand) => {
                   const palette = getCadenceTheme(brand.theme);
-                  const monthCount = isCloud
-                    ? (cloudMonthCounts.get(brand.brandId) ?? 0)
-                    : (localMonthCounts.get(brand.brandId) ?? 0);
+                  const monthCount = cloudMonthCounts.get(brand.brandId) ?? 0;
                   const menuOpen = openMenuBrandId === brand.brandId;
 
                   return (
@@ -1151,19 +1199,22 @@ function CadenceShell() {
         )}
       </main>
 
-      {isAdmin && (
-        <footer className="border-t border-[#E2E6E2] bg-[#F8F9F8]">
-          <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-[12px] text-[#525B55] sm:px-6 lg:px-8">
+      <footer className="border-t border-[#E2E6E2] bg-[#F8F9F8]">
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-[12px] text-[#525B55] sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>Stalite Content Calendar</span>
-            <a
-              href="/"
-              className="font-medium text-[#1F2421] underline underline-offset-4 transition-colors duration-150 hover:text-[#4A7859]"
-            >
-              Stalite Ledger
-            </a>
+            {authUser?.email && (
+              <span className="text-[#737C76]">({authUser.email})</span>
+            )}
           </div>
-        </footer>
-      )}
+          <a
+            href="/"
+            className="font-medium text-[#1F2421] underline underline-offset-4 transition-colors duration-150 hover:text-[#4A7859]"
+          >
+            Stalite Ledger
+          </a>
+        </div>
+      </footer>
 
       {/* Modals */}
       <BrandModal

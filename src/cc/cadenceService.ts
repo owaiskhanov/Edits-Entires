@@ -11,7 +11,6 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
-  where,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -19,10 +18,14 @@ import { db } from '../firebase';
 import { handleFirestoreError, OperationType } from '../utils/firebaseError';
 import { isAdminEmail } from '../utils/ledger';
 import {
+  buildBrandMatchKey,
   buildLedgerSyncPayload,
   buildPresetBrands,
+  buildReelDedupeKey,
+  findMatchingRegisteredEditor,
   generateCadenceId,
   normalizeContentType,
+  shouldSyncEntryToLedger,
   validateBrandForm,
   validateReelForm,
 } from './cadenceUtils';
@@ -221,14 +224,12 @@ export function subscribeRegisteredEditors(
 }
 
 export function subscribeCadenceBrands(
-  ownerId: string,
   onChange: (brands: CadenceBrand[]) => void,
   onError: (err: unknown) => void
 ): Unsubscribe {
   const path = 'brands';
   const q = query(
     collection(db, path),
-    where('ownerId', '==', ownerId),
     limit(MAX_BRANDS_LIMIT)
   );
   return onSnapshot(
@@ -250,7 +251,6 @@ export function subscribeCadenceBrands(
 }
 
 export function subscribeBrandReels(
-  ownerId: string,
   brandId: string,
   onChange: (reels: CadenceReel[]) => void,
   onError: (err: unknown) => void
@@ -258,7 +258,6 @@ export function subscribeBrandReels(
   const path = `brands/${brandId}/reels`;
   const q = query(
     collection(db, 'brands', brandId, 'reels'),
-    where('ownerId', '==', ownerId),
     limit(MAX_REELS_PER_BRAND)
   );
   return onSnapshot(
@@ -280,13 +279,12 @@ export function subscribeBrandReels(
 }
 
 export async function fetchBrandEntryTotals(
-  ownerId: string,
   brands: CadenceBrand[],
   monthKey: string
 ): Promise<{ monthCounts: Map<string, number>; totalCount: number }> {
   const monthCounts = new Map<string, number>();
   let totalCount = 0;
-  if (!ownerId || brands.length === 0) return { monthCounts, totalCount };
+  if (brands.length === 0) return { monthCounts, totalCount };
 
   await Promise.all(
     brands.map(async (brand) => {
@@ -294,7 +292,6 @@ export async function fetchBrandEntryTotals(
       try {
         const q = query(
           collection(db, 'brands', brand.brandId, 'reels'),
-          where('ownerId', '==', ownerId),
           limit(MAX_REELS_PER_BRAND)
         );
         const snap = await getDocs(q);
@@ -321,11 +318,10 @@ export async function fetchBrandEntryTotals(
 }
 
 export async function fetchBrandMonthCounts(
-  ownerId: string,
   brands: CadenceBrand[],
   monthKey: string
 ): Promise<Map<string, number>> {
-  const { monthCounts } = await fetchBrandEntryTotals(ownerId, brands, monthKey);
+  const { monthCounts } = await fetchBrandEntryTotals(brands, monthKey);
   return monthCounts;
 }
 
@@ -420,7 +416,6 @@ export async function deleteLedgerSubmissionSafe(submissionId: string): Promise<
 }
 
 export async function deleteCloudBrand(
-  ownerId: string,
   brandId: string,
   alsoDeleteLinkedSubmissions = false
 ): Promise<number> {
@@ -429,7 +424,6 @@ export async function deleteCloudBrand(
     const snap = await getDocs(
       query(
         collection(db, 'brands', brandId, 'reels'),
-        where('ownerId', '==', ownerId),
         limit(MAX_REELS_PER_BRAND)
       )
     );
@@ -522,7 +516,6 @@ export async function importBrandsToCloud(
 }
 
 export async function deleteAllCloudReels(
-  ownerId: string,
   brands: CadenceBrand[],
   alsoDeleteLinkedSubmissions = false
 ): Promise<{ reelsDeleted: number; submissionsDeleted: number }> {
@@ -534,7 +527,6 @@ export async function deleteAllCloudReels(
       const snap = await getDocs(
         query(
           collection(db, 'brands', brand.brandId, 'reels'),
-          where('ownerId', '==', ownerId),
           limit(MAX_REELS_PER_BRAND)
         )
       );
@@ -558,7 +550,6 @@ export async function deleteAllCloudReels(
 }
 
 export async function deleteRequestedTestCloudReels(
-  ownerId: string,
   brands: CadenceBrand[],
   alsoDeleteLinkedSubmissions = false
 ): Promise<{ reelsDeleted: number; submissionsDeleted: number }> {
@@ -577,7 +568,6 @@ export async function deleteRequestedTestCloudReels(
       const snap = await getDocs(
         query(
           collection(db, 'brands', brand.brandId, 'reels'),
-          where('ownerId', '==', ownerId),
           limit(MAX_REELS_PER_BRAND)
         )
       );
@@ -602,6 +592,151 @@ export async function deleteRequestedTestCloudReels(
   }
 
   return { reelsDeleted, submissionsDeleted };
+}
+
+export async function importLocalEntriesToCloud(params: {
+  ownerId: string;
+  cloudBrands: CadenceBrand[];
+  localBrands: CadenceBrand[];
+  localReels: CadenceReel[];
+  registeredEditors: RegisteredEditorOption[];
+}): Promise<{
+  importedReels: number;
+  skippedDuplicates: number;
+  createdBrands: number;
+  syncedToLedger: number;
+}> {
+  if (params.localReels.length === 0) {
+    return { importedReels: 0, skippedDuplicates: 0, createdBrands: 0, syncedToLedger: 0 };
+  }
+
+  const localBrandById = new Map<string, CadenceBrand>(
+    params.localBrands.map((b) => [b.brandId, b])
+  );
+  const cloudBrandByKey = new Map<string, CadenceBrand>();
+  let nextOrderIndex = 0;
+  for (const b of params.cloudBrands) {
+    cloudBrandByKey.set(buildBrandMatchKey(b.name), b);
+    nextOrderIndex = Math.max(nextOrderIndex, b.orderIndex + 1);
+  }
+
+  const existingKeysByBrandId = new Map<string, Set<string>>();
+  let importedReels = 0;
+  let skippedDuplicates = 0;
+  let createdBrands = 0;
+  let syncedToLedger = 0;
+
+  for (const localReel of params.localReels) {
+    const localBrand = localBrandById.get(localReel.brandId);
+    const brandName = localBrand?.name?.trim() || 'Untitled Brand';
+    const matchKey = buildBrandMatchKey(brandName);
+
+    let targetBrand = cloudBrandByKey.get(matchKey);
+    if (!targetBrand) {
+      const checkedBrand = validateBrandForm({
+        name: brandName,
+        logoUrl: localBrand?.logoUrl ?? '',
+        theme: localBrand?.theme ?? 'sage',
+      });
+      const safeName = checkedBrand.sanitized?.name ?? brandName.slice(0, 60);
+      const safeLogoUrl = checkedBrand.sanitized?.logoUrl ?? '';
+      const safeTheme = checkedBrand.sanitized?.theme ?? 'sage';
+      const createdId = await createCloudBrand(
+        params.ownerId,
+        { name: safeName, logoUrl: safeLogoUrl, theme: safeTheme },
+        nextOrderIndex
+      );
+      nextOrderIndex += 1;
+      createdBrands += 1;
+      targetBrand = {
+        brandId: createdId,
+        ownerId: params.ownerId,
+        name: safeName,
+        logoUrl: safeLogoUrl,
+        theme: safeTheme,
+        orderIndex: nextOrderIndex - 1,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      };
+      cloudBrandByKey.set(matchKey, targetBrand);
+    }
+
+    let seenKeys = existingKeysByBrandId.get(targetBrand.brandId);
+    if (!seenKeys) {
+      seenKeys = new Set<string>();
+      const snap = await getDocs(
+        query(
+          collection(db, 'brands', targetBrand.brandId, 'reels'),
+          limit(MAX_REELS_PER_BRAND)
+        )
+      );
+      for (const d of snap.docs) {
+        const data = d.data() as Record<string, unknown>;
+        const existingDate = typeof data.date === 'string' ? data.date : '';
+        const existingTitle = typeof data.title === 'string' ? data.title : '';
+        seenKeys.add(buildReelDedupeKey(targetBrand.name, existingDate, existingTitle));
+      }
+      existingKeysByBrandId.set(targetBrand.brandId, seenKeys);
+    }
+
+    const dedupeKey = buildReelDedupeKey(targetBrand.name, localReel.date, localReel.title);
+    if (seenKeys.has(dedupeKey)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    const matchedEditor = localReel.editorUid
+      ? params.registeredEditors.find((e) => e.uid === localReel.editorUid) ?? null
+      : findMatchingRegisteredEditor(localReel.editorName, params.registeredEditors);
+
+    const formInput: CadenceReelFormInput = {
+      contentType: localReel.contentType,
+      title: localReel.title,
+      link: localReel.link,
+      editorName: matchedEditor?.displayName ?? localReel.editorName,
+      editorUid: matchedEditor?.uid ?? '',
+      date: localReel.date,
+    };
+
+    let linkedSubmissionId = '';
+    const syncMode = shouldSyncEntryToLedger({
+      isAdmin: true,
+      link: formInput.link,
+      editorUid: formInput.editorUid,
+    });
+    if (syncMode === 'create') {
+      const syncResult = await upsertLedgerSubmissionFromCalendar({
+        brandName: targetBrand.name,
+        editorUid: formInput.editorUid,
+        editorName: formInput.editorName,
+        contentType: formInput.contentType,
+        title: formInput.title,
+        link: formInput.link,
+        date: formInput.date,
+      });
+      linkedSubmissionId = syncResult.submissionId;
+      syncedToLedger += 1;
+    }
+
+    const newReelId = await createCloudReel(
+      params.ownerId,
+      targetBrand.brandId,
+      formInput,
+      linkedSubmissionId
+    );
+    if (localReel.stage !== 'Planned') {
+      await updateCloudReel(targetBrand.brandId, newReelId, {
+        ...formInput,
+        stage: localReel.stage,
+        linkedSubmissionId,
+      });
+    }
+    seenKeys.add(dedupeKey);
+    importedReels += 1;
+  }
+
+  saveLocalReels([]);
+  return { importedReels, skippedDuplicates, createdBrands, syncedToLedger };
 }
 
 export async function createLedgerSubmissionFromCalendar(params: {

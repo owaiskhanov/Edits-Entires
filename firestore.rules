@@ -264,21 +264,18 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function ownsParentBrand(brandId) {
+    function parentBrandExists(brandId) {
       return isValidId(brandId)
-        && exists(/databases/$(database)/documents/brands/$(brandId))
-        && get(/databases/$(database)/documents/brands/$(brandId)).data.ownerId == request.auth.uid;
+        && exists(/databases/$(database)/documents/brands/$(brandId));
     }
 
-    // --- /brands/{brandId} (Cadence Owner-Isolated) ---
+    // --- /brands/{brandId} (Shared Admin Workspace) ---
     match /brands/{brandId} {
-      allow get: if isVerifiedUser() && isValidId(brandId)
-        && existing().ownerId == request.auth.uid;
+      allow get: if isAdmin() && isValidId(brandId);
 
-      allow list: if isVerifiedUser()
-        && resource.data.ownerId == request.auth.uid;
+      allow list: if isAdmin();
 
-      allow create: if isVerifiedUser()
+      allow create: if isAdmin()
         && isValidId(brandId)
         && isValidCadenceBrand(incoming())
         && incoming().brandId == brandId
@@ -286,10 +283,9 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isAdmin()
         && isValidId(brandId)
         && isValidCadenceBrand(incoming())
-        && existing().ownerId == request.auth.uid
         && incoming().brandId == existing().brandId
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
@@ -298,22 +294,19 @@ service cloud.firestore {
           'name', 'logoUrl', 'theme', 'orderIndex', 'updatedAt'
         ]);
 
-      allow delete: if isVerifiedUser() && isValidId(brandId)
-        && existing().ownerId == request.auth.uid;
+      allow delete: if isAdmin() && isValidId(brandId);
 
       // --- /brands/{brandId}/reels/{reelId} (Master Gate via parent brand) ---
       match /reels/{reelId} {
-        allow get: if isVerifiedUser() && isValidId(reelId)
-          && ownsParentBrand(brandId)
-          && existing().ownerId == request.auth.uid;
+        allow get: if isAdmin() && isValidId(reelId)
+          && parentBrandExists(brandId);
 
-        allow list: if isVerifiedUser()
-          && ownsParentBrand(brandId)
-          && resource.data.ownerId == request.auth.uid;
+        allow list: if isAdmin()
+          && parentBrandExists(brandId);
 
-        allow create: if isVerifiedUser()
+        allow create: if isAdmin()
           && isValidId(reelId)
-          && ownsParentBrand(brandId)
+          && parentBrandExists(brandId)
           && isValidCadenceReel(incoming())
           && incoming().reelId == reelId
           && incoming().brandId == brandId
@@ -321,11 +314,10 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
-        allow update: if isVerifiedUser()
+        allow update: if isAdmin()
           && isValidId(reelId)
-          && ownsParentBrand(brandId)
+          && parentBrandExists(brandId)
           && isValidCadenceReel(incoming())
-          && existing().ownerId == request.auth.uid
           && incoming().reelId == existing().reelId
           && incoming().brandId == existing().brandId
           && incoming().ownerId == existing().ownerId
@@ -336,9 +328,8 @@ service cloud.firestore {
             'linkedSubmissionId', 'date', 'monthKey', 'stage', 'updatedAt'
           ]);
 
-        allow delete: if isVerifiedUser() && isValidId(reelId)
-          && ownsParentBrand(brandId)
-          && existing().ownerId == request.auth.uid;
+        allow delete: if isAdmin() && isValidId(reelId)
+          && parentBrandExists(brandId);
       }
     }
   }

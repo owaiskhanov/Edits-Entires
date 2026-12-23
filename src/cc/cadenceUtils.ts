@@ -574,3 +574,35 @@ export function hasCustomLocalBrands(brands: CadenceBrand[]): boolean {
   });
 }
 
+export function buildBrandMatchKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function buildReelDedupeKey(brandName: string, date: string, title: string): string {
+  return [
+    buildBrandMatchKey(brandName),
+    date.trim(),
+    title.trim().toLowerCase().replace(/\s+/g, ' '),
+  ].join('|');
+}
+
+export function formatAuthSignInError(err: unknown): string | null {
+  const code = (err as { code?: string } | null)?.code ?? '';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+    return null;
+  }
+  if (code === 'auth/cancelled-popup-request' || msg.includes('cancelled-popup-request')) {
+    return null;
+  }
+  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+    return 'Sign-in popup was blocked by your browser. Allow pop-ups for this site and try again.';
+  }
+  if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+    return 'This domain is not authorized for Google Sign-In yet. Add it under Firebase Console, Authentication, Settings, Authorized domains.';
+  }
+  if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+    return 'Network error while signing in. Check your connection and try again.';
+  }
+  return 'Sign-in was interrupted. Please try again.';
+}

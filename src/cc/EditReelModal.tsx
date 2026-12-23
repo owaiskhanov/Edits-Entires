@@ -422,6 +422,11 @@ export function EditReelModal({
                     Will automatically sync to {resolvedRegistered.displayName}&apos;s Ledger as Pending when saved.
                   </p>
                 )}
+                {isAdmin && !editorChoice && (
+                  <p className="mt-1.5 text-[12px] text-[#5D6660]">
+                    Saved on calendar only. Pick a registered editor to also show it in Stalite Ledger.
+                  </p>
+                )}
                 {isAdmin && selectedManualName && !resolvedRegistered && (
                   <p className="mt-1.5 text-[12px] text-[#7F5A20]">
                     Manual editor: saved on calendar only. Have this editor sign into Stalite Ledger once, then pick their account under Registered editors to sync.

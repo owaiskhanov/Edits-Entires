@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildBrandMatchKey,
   buildCalendarMonthGrid,
   buildLedgerSyncPayload,
   buildPresetBrands,
+  buildReelDedupeKey,
   computeStageCounts,
   countBrandReelsForMonth,
   filterReelsByStage,
   findMatchingRegisteredEditor,
+  formatAuthSignInError,
   formatReadableDate,
   formatReadableSyncError,
   formatReelCountLabel,
@@ -342,5 +345,15 @@ test('parseMediaEmbed parses Instagram, YouTube Shorts, Google Drive, direct vid
   assert.equal(parseMediaEmbed(''), null);
 });
 
-
-
+test('buildBrandMatchKey, buildReelDedupeKey, and formatAuthSignInError behave cleanly', () => {
+  assert.equal(buildBrandMatchKey('  Skin   Vibes '), 'skin vibes');
+  assert.equal(
+    buildReelDedupeKey('  Skin Vibes ', '2026-12-10', '  Morning   Routine '),
+    buildReelDedupeKey('skin vibes', '2026-12-10', 'morning routine')
+  );
+  assert.equal(formatAuthSignInError({ code: 'auth/popup-closed-by-user' }), null);
+  assert.ok(formatAuthSignInError({ code: 'auth/popup-blocked' })?.includes('blocked'));
+  assert.ok(
+    formatAuthSignInError({ code: 'auth/unauthorized-domain' })?.includes('Authorized domains')
+  );
+});
